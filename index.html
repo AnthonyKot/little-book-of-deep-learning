@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>The Little Book of Deep Learning — Intuition Edition</title>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="index.html">
+        <span>The Little Book of Deep Learning</span>
+        <span class="brand__badge">Intuition Edition</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <article class="prose prose--wide">
+      <div class="chapter-kicker">Interactive Study Companion · Based on François Fleuret (v1.3)</div>
+      <h1>The Little Book of Deep Learning</h1>
+      <p class="chapter-Lead">
+        A chapter-by-chapter interactive web adaptation tailored for readers who already speak linear algebra, calculus, and basic ML—and want rock-solid geometric and structural intuition for modern deep learning.
+      </p>
+
+      <section class="calibration-card" aria-label="Reader Calibration">
+        <div class="calibration-card__header">
+          <span>How This Edition Is Tuned</span>
+          <div>
+            <span class="calibration-pill">Math: Comfortable</span>
+            <span class="calibration-pill">ML: Prior Background</span>
+            <span class="calibration-pill">Goal: Solid Intuition</span>
+          </div>
+        </div>
+        <p>
+          Instead of a literal PDF conversion, each chapter streamlines elementary ML definitions you already know and expands the exact places where classical intuition breaks or where mathematical structure drives real-world engineering.
+        </p>
+      </section>
+
+      <h2 id="foreword">Foreword: Why Scale Changed Everything</h2>
+      <p>
+        Modern AI's current wave began in 2012 when Krizhevsky et al. (<strong>AlexNet</strong>) took a convolutional neural network architecture essentially designed twenty years earlier by LeCun et al. (1989), scaled it up roughly <strong>100× in size and training data</strong>, and crushed complex, hand-engineered computer vision pipelines by a massive margin.
+      </p>
+      <p>
+        That leap was unlocked by repurposing consumer <strong>GPUs</strong>—massively parallel chips built for real-time 3D graphics—for dense matrix operations. Since 2012, three forces have compounded exponentially together:
+      </p>
+      <ul>
+        <li><strong>Optimizable architectures</strong> engineered specifically so gradients flow cleanly through dozens or hundreds of layers,</li>
+        <li><strong>Hardware-aligned algorithms</strong> that turn almost every computation into parallel tensor blocks, and</li>
+        <li><strong>Web-scale self-supervision</strong> culminating since 2020 in Large Language Models (LLMs) with general proto-reasoning capabilities.</li>
+      </ul>
+      <p>
+        None of deep learning's individual pieces are arcane on their own—the challenge is how tightly it braids together <em>linear algebra, multivariable calculus, probability, non-convex optimization, signal processing, and memory-hierarchy engineering</em>. This edition makes those connections explicit and visual.
+      </p>
+
+      <h2 id="contents">Table of Contents</h2>
+
+      <div class="toc-part">
+        <div class="toc-part__label">Part I — Foundations</div>
+        <div class="toc-list">
+          <a class="toc-item" href="chapters/01-machine-learning.html">
+            <div>
+              <strong>Chapter 1 · Machine Learning</strong>
+              <div class="toc-item__meta">1.1 Learning from data · 1.2 Basis regression &amp; why DL exists · 1.3 Capacity, inductive bias &amp; over-parameterization · 1.4 Model categories</div>
+            </div>
+            <span class="status-badge status-badge--ready">Read Chapter 1 →</span>
+          </a>
+          <a class="toc-item" href="chapters/02-efficient-computation.html">
+            <div>
+              <strong>Chapter 2 · Efficient Computation</strong>
+              <div class="toc-item__meta">2.1 GPUs, TPUs, memory hierarchy &amp; batching · 2.2 Tensors, strides &amp; zero-copy views</div>
+            </div>
+            <span class="status-badge status-badge--ready">Read Chapter 2 →</span>
+          </a>
+          <a class="toc-item" href="chapters/03-training.html">
+            <div>
+              <strong>Chapter 3 · Training</strong>
+              <div class="toc-item__meta">3.1 Losses · 3.2 Autoregressive &amp; causal models · 3.3 SGD &amp; Adam · 3.4 Backprop · 3.5 Value of depth · 3.6–3.8 Scaling &amp; distributed training</div>
+            </div>
+            <span class="status-badge status-badge--ready">Read Chapter 3 →</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="toc-part">
+        <div class="toc-part__label">Part II — Deep Models</div>
+        <div class="toc-list">
+          <a class="toc-item" href="chapters/04-model-components.html">
+            <div>
+              <strong>Chapter 4 · Model Components</strong>
+              <div class="toc-item__meta">Linear &amp; conv layers · Activations · Pooling · Dropout · BatchNorm vs. LayerNorm · Skip connections · Multi-Head Attention · Embeddings &amp; Positional encoding</div>
+            </div>
+            <span class="status-badge status-badge--ready">Read Chapter 4 →</span>
+          </a>
+          <a class="toc-item" href="chapters/05-architectures.html">
+            <div>
+              <strong>Chapter 5 · Architectures</strong>
+              <div class="toc-item__meta">5.1 MLPs &amp; Universal Approximation · 5.2 LeNet &amp; ResNet-50 · 5.3 Encoder-Decoder Transformer, GPT &amp; ViT</div>
+            </div>
+            <span class="status-badge status-badge--ready">Read Chapter 5 →</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="toc-part">
+        <div class="toc-part__label">Part III — Applications, Synthesis &amp; The Compute Schism</div>
+        <div class="toc-list">
+          <a class="toc-item" href="chapters/06-prediction.html">
+            <div>
+              <strong>Chapter 6 · Prediction</strong>
+              <div class="toc-item__meta">Denoising · Classification · Object detection (SSD) · Segmentation · Whisper · CLIP · Deep Q-Networks</div>
+            </div>
+            <span class="status-badge status-badge--ready">Read Chapter 6 →</span>
+          </a>
+          <a class="toc-item" href="chapters/07-synthesis.html">
+            <div>
+              <strong>Chapter 7 · Synthesis</strong>
+              <div class="toc-item__meta">7.1 LLMs, few-shot learning &amp; RLHF · 7.2 Denoising diffusion models</div>
+            </div>
+            <span class="status-badge status-badge--ready">Read Chapter 7 →</span>
+          </a>
+          <a class="toc-item" href="chapters/08-compute-schism.html">
+            <div>
+              <strong>Chapter 8 · The Compute Schism</strong>
+              <div class="toc-item__meta">8.1 Prompting, Chain-of-Thought &amp; RAG · 8.2 Quantization (`Q4_1` &amp; QAT) · 8.3 LoRA &amp; QLoRA · 8.4 Model merging</div>
+            </div>
+            <span class="status-badge status-badge--ready">Read Chapter 8 →</span>
+          </a>
+          <a class="toc-item" href="chapters/09-missing-bits.html">
+            <div>
+              <strong>Epilogue · The Missing Bits &amp; Landmark Bibliography</strong>
+              <div class="toc-item__meta">RNNs, LSTMs &amp; Mamba/SSMs · Autoencoders &amp; VAEs · GANs · Graph Neural Networks · Self-Supervised Learning · Searchable Paper Index</div>
+            </div>
+            <span class="status-badge status-badge--ready">Read Epilogue →</span>
+          </a>
+        </div>
+      </div>
+
+      <footer class="site-footer">
+        <p>
+          <strong>Attribution &amp; License:</strong> Adapted and expanded from
+          <em>The Little Book of Deep Learning</em> (v1.3, May 2026) by
+          <a href="https://fleuret.org/francois/" target="_blank" rel="noopener">François Fleuret</a>
+          (University of Geneva). Please also download the official original PDF at
+          <a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">https://fleuret.org/public/lbdl.pdf</a>
+          so the author can count readership. In accordance with the original work, this adapted edition is shared non-commercially under the
+          <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">Creative Commons BY-NC-SA 4.0 International License</a>.
+        </p>
+      </footer>
+    </article>
+  </main>
+
+  <script src="assets/app.js" defer></script>
+</body>
+</html>

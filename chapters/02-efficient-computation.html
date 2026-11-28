@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ch. 2 Efficient Computation — The Little Book of Deep Learning</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+  <div class="progress-bar" aria-hidden="true">
+    <div id="progress-fill" class="progress-bar__fill"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="../index.html">
+        <span>← Contents</span>
+        <span class="brand__badge">Part I · Ch. 2</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell page-shell--with-toc">
+    <aside class="sidebar-toc" aria-label="Chapter sections">
+      <p class="sidebar-toc__title">On this page</p>
+      <ul class="sidebar-toc__list">
+        <li><a href="#hardware-constraint">Hardware shapes research</a></li>
+        <li><a href="#gpus-tpus-batches">2.1 GPUs, TPUs &amp; batches</a></li>
+        <li><a href="#memory-wall">↳ Memory hierarchy &amp; batching</a></li>
+        <li><a href="#roofline-lab">Interactive: Batching &amp; roofline</a></li>
+        <li><a href="#precision">↳ Peak FLOPs &amp; 16-bit floats</a></li>
+        <li><a href="#tensors">2.2 Tensors</a></li>
+        <li><a href="#tensor-shapes">↳ Shapes, channels &amp; conventions</a></li>
+        <li><a href="#strides-views">↳ Storage vs. shape (strides)</a></li>
+        <li><a href="#stride-lab">Interactive: Zero-copy views</a></li>
+        <li><a href="#checkpoints">Intuition checkpoints</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <article class="prose">
+        <div class="chapter-kicker">Part I: Foundations · Chapter 2 (Fleuret pp. 20–24)</div>
+        <h1>Efficient Computation</h1>
+        <p class="chapter-Lead">
+          From an implementation standpoint, deep learning is the art of executing massive numerical computations across vast volumes of data. Affordable, massively parallel <strong>Graphics Processing Units (GPUs)</strong> unlocked the field—and their physical constraints quietly dictate which mathematical ideas survive in practice.
+        </p>
+
+        <section class="calibration-card" aria-label="Chapter adaptation summary">
+          <div class="calibration-card__header">
+            <span>Full-Depth Edition · Chapter 2</span>
+            <span class="calibration-pill">Full Book Scope + Hardware Intuition</span>
+          </div>
+          <div class="calibration-card__grid">
+            <div>
+              <strong>Complete Book Coverage:</strong> GPUs, Tensor Cores &amp; TPUs, CPU/GPU/cache bottlenecks, why batching runs nearly as fast as a single sample, FLOP/s &amp; VRAM scales, FP32 vs. 16-bit floats, tensor axes/channels, and zero-copy shape vs. storage separation.
+            </div>
+            <div>
+              <strong>Widened Explanations:</strong> Explicit <em>Arithmetic Intensity</em> math (why <math><mrow><mi>B</mi><mo>=</mo><mn>1</mn></mrow></math> starves GPUs), <code>FP32</code> / <code>FP16</code> / <code>BF16</code> bit layouts, and exact memory-stride addressing under PyTorch/JAX views.
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="hardware-constraint">Why Hardware Co-Designs Deep Learning Theory</h2>
+        <p>
+          It is tempting to view machine learning algorithms as pure mathematical recipes first and worry about implementation later. In deep learning, that separation does not hold. Because models only reach state-of-the-art accuracy at huge data and parameter scales, any novel mathematical operator that cannot execute efficiently on parallel silicon is dead on arrival compared to a slightly cruder operator that runs 100× faster.
+        </p>
+        <p>
+          Research in deep learning therefore walks a permanent tightrope between <strong>mathematical soundness</strong> and <strong>hardware implementability</strong>. As we will see in Chapter 5 and "The Missing Bits," Transformers overtook Recurrent Neural Networks not merely because attention is expressive, but because recurrence forces sequential step-by-step execution whereas attention turns an entire sequence into dense, parallelizable matrix products.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="gpus-tpus-batches">2.1 GPUs, TPUs, and Batches</h2>
+        <p>
+          Graphics Processing Units were originally engineered for real-time 3D image synthesis—applying lighting, shading, and coordinate transforms to millions of independent pixels and vertices every frame. That workload selected for chips with <strong>several thousand parallel arithmetic units</strong> backed by dedicated high-bandwidth memory, an architecture that happens to match dense neural network operations almost perfectly.
+        </p>
+        <p>
+          As deep learning overtook graphics as the primary driver of data-center silicon, hardware evolved further toward matrix algebra: modern GPUs embed dedicated <strong>tensor cores</strong> (specialized hardware blocks that compute small matrix multiply-accumulate operations in a single clock cycle), alongside domain-specific accelerators built from the ground up for neural networks such as Google's <strong>Tensor Processing Units (TPUs)</strong>.
+        </p>
+
+        <h3 id="memory-wall">The True Bottleneck: Memory Movement, Not Arithmetic</h3>
+        <p>
+          A crucial counter-intuitive fact governs almost every engineering decision in deep learning: <strong>on modern GPUs, the limiting factor is usually not the number of computing units, but read-write operations to memory</strong>.
+        </p>
+        <p>
+          Data does not sit uniformly close to the arithmetic logic units (ALUs). Instead, computation traverses a steep physical memory hierarchy where every step closer to the compute units gets dramatically faster—and dramatically smaller:
+        </p>
+
+        <div class="hierarchy-flow" aria-label="System and GPU memory hierarchy">
+          <div class="tier-box">
+            <span class="tier-box__kicker">1 · Host</span>
+            <span class="tier-box__name">CPU Memory (RAM)</span>
+            <span class="tier-box__stats">~64–1024 GB · PCIe ~32–64 GB/s</span>
+            <span class="tier-box__desc">Slowest link! Crossing CPU ↔ GPU stalls execution; keep data resident on device.</span>
+          </div>
+          <div class="tier-box">
+            <span class="tier-box__kicker">2 · Device DRAM</span>
+            <span class="tier-box__name">GPU Memory (VRAM / HBM)</span>
+            <span class="tier-box__stats">8–80+ GB · ~1,000–3,000 GB/s</span>
+            <span class="tier-box__desc">Holds model parameters, optimizer state, and the active batch of activations.</span>
+          </div>
+          <div class="tier-box tier-box--fast">
+            <span class="tier-box__kicker">3 · On-Chip Cache</span>
+            <span class="tier-box__name">SRAM / L1 &amp; L2 Caches</span>
+            <span class="tier-box__stats">~20–50 MB total · ~15,000+ GB/s</span>
+            <span class="tier-box__desc">Tiny, ultra-fast scratchpad adjacent to compute cores. Operands must stage here!</span>
+          </div>
+        </div>
+
+        <p>
+          Two practical rules follow immediately from this hierarchy:
+        </p>
+        <ol>
+          <li><strong>Never ping-pong between CPU and GPU:</strong> The link between host CPU memory and GPU VRAM is the slowest bottleneck in the entire machine. Data transfers must be pipelined asynchronously, and intermediate tensors should stay in GPU memory end-to-end.</li>
+          <li><strong>Reuse values once they reach fast cache—via batching:</strong> Even inside the GPU, moving tensors between main VRAM and the tiny on-chip SRAM caches next to the computing units dominates runtime if done carelessly.</li>
+        </ol>
+
+        <p>
+          To see why <strong>batches of samples</strong> solve this, trace what happens when a layer combines an input sample <math><mi>x</mi></math> with model parameters <math><mi>W</mi></math>. Both <math><mi>x</mi></math> and <math><mi>W</mi></math> must be fetched from GPU VRAM into the fast cache near the ALUs. If we process samples one by one, we haul millions of model parameters into cache, use each weight for a single multiply-add, discard it, and haul the exact same weights all over again for the next sample.
+        </p>
+        <p>
+          When we instead group <math><mi>B</mi></math> samples into a <strong>batch</strong> that fits comfortably in GPU memory and process them in parallel, <strong>the model parameters are copied into cache only once and reused across all <math><mi>B</mi></math> samples</strong>. Consequently, in practice, <em>a GPU processes a full batch that fits in memory almost as quickly as it would process a single sample</em>.
+        </p>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Widening the Math: Arithmetic Intensity &amp; Why Batching Is "Free" Speed</p>
+          <p>
+            Consider a single linear layer multiplying a <math><mrow><mi>D</mi><mo>×</mo><mi>D</mi></mrow></math> weight matrix <math><mi>W</mi></math> (say <math><mrow><mi>D</mi><mo>=</mo><mn>4096</mn></mrow></math>, so <math><mrow><msup><mi>D</mi><mn>2</mn></msup><mo>≈</mo><mn>16.8</mn><mtext>M</mtext></mrow></math> weights, or <math><mrow><mn>33.6</mn><mtext> MB</mtext></mrow></math> in 16-bit precision) by a batch of <math><mi>B</mi></math> vectors <math><mrow><mi>X</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>B</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math>:
+          </p>
+          <ul>
+            <li><strong>Compute work:</strong> <math><mrow><mn>2</mn><mi>B</mi><msup><mi>D</mi><mn>2</mn></msup></mrow></math> FLOPs (scales linearly with <math><mi>B</mi></math>).</li>
+            <li><strong>Memory traffic from VRAM:</strong> <math><mrow><mn>2</mn><mo>(</mo><msup><mi>D</mi><mn>2</mn></msup><mo>+</mo><mn>2</mn><mi>B</mi><mi>D</mi><mo>)</mo></mrow></math> bytes—dominated by the fixed <math><msup><mi>D</mi><mn>2</mn></msup></math> weights whenever <math><mrow><mi>B</mi><mo>≪</mo><mi>D</mi></mrow></math>!</li>
+          </ul>
+          <p>
+            Their ratio—<strong>Arithmetic Intensity</strong> (FLOPs performed per byte fetched)—is roughly <math><mrow><mi>B</mi><mtext> FLOPs/byte</mtext></mrow></math> when <math><mrow><mi>B</mi><mo>≪</mo><mi>D</mi></mrow></math>. A typical modern GPU can execute ~100–200 FLOPs in the time it takes to read <em>one byte</em> from VRAM. At <math><mrow><mi>B</mi><mo>=</mo><mn>1</mn></mrow></math>, 99% of the arithmetic units sit idle waiting for <math><mi>W</mi></math> to stream out of memory. Raising <math><mi>B</mi></math> from 1 to 128 multiplies useful work by 128× while barely changing total bytes transferred—so wall-clock runtime hardly moves! (Keep this in mind for Chapter 8: single-user LLM token generation runs at <math><mrow><mi>B</mi><mo>=</mo><mn>1</mn></mrow></math>, which is why local LLM inference speed is governed almost purely by RAM bandwidth.)
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 1: ROOFLINE & BATCHING -->
+        <section class="sandbox" id="roofline-lab" aria-label="Interactive GPU Batching and Roofline Simulator">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Batch Size vs. The GPU Memory Wall</h3>
+            <span class="sandbox__hint">Log-log roofline model for a dense layer <math><mrow><mi>Y</mi><mo>=</mo><mi>X</mi><msup><mi>W</mi><mo>⊤</mo></msup></mrow></math></span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Precision selector">
+            <button type="button" class="preset-btn" id="btn-fp16" aria-pressed="true">16-bit Tensor Cores (FP16 / BF16 — 2 bytes)</button>
+            <button type="button" class="preset-btn" id="btn-fp32" aria-pressed="false">Standard 32-bit (FP32 — 4 bytes)</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="roofline-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Arithmetic Intensity</span>
+              <span class="metric-box__value" id="met-intensity">0.0 FLOP/B</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Batch Wall-Clock Time</span>
+              <span class="metric-box__value" id="met-time">0.000 ms</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Effective Throughput</span>
+              <span class="metric-box__value" id="met-throughput">0 / s</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Hardware Bottleneck</span>
+              <span class="metric-box__value" id="met-bound">Memory-Bound</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Batch size (<math><mi>B</mi></math> samples in parallel)</span>
+                <span class="control-group__val" id="val-batch">16</span>
+              </span>
+              <input type="range" id="ctrl-batch" min="1" max="512" step="1" value="16">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Weight matrix shape (<math><mrow><mi>D</mi><mo>×</mo><mi>D</mi></mrow></math>)</span>
+                <span class="control-group__val" id="val-dim">4096 × 4096</span>
+              </span>
+              <input type="range" id="ctrl-dim" min="1024" max="8192" step="1024" value="4096">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h3 id="precision">Peak FLOPs, VRAM Capacity, and Reduced-Precision Floats</h3>
+        <p>
+          To anchor back-of-the-envelope estimates (which we will use heavily when examining scaling laws in §3.7), a standard GPU delivers a theoretical <strong>peak performance of <math><mrow><msup><mn>10</mn><mn>13</mn></msup><mtext>–</mtext><msup><mn>10</mn><mn>14</mn></msup></mrow></math> floating-point operations (FLOPs) per second</strong> (10 to 100+ TFLOP/s, reaching up to <math><msup><mn>10</mn><mn>15</mn></msup></math> FLOP/s on latest data-center tensor cores), while its on-board VRAM typically ranges from <strong>8 to 80 gigabytes</strong>.
+        </p>
+        <p>
+          Historically, scientific computing defaulted to <strong>FP32</strong>—encoding every real number on 32 bits. One of deep learning's happiest empirical surprises is that neural networks are remarkably tolerant to numerical noise: encoding operands on <strong>16 bits</strong>, or even fewer bits (8-bit or 4-bit for inference, §8.2), <strong>does not degrade final model accuracy</strong> when done properly, while immediately cutting memory footprint and memory-bandwidth traffic in half and unlocking dedicated tensor-core throughput.
+        </p>
+
+        <div class="bit-compare" aria-label="Comparison of FP32, FP16, and BF16 bit layouts">
+          <div class="bit-row">
+            <div class="bit-row__header">
+              <strong>FP32 (Single Precision · 32 bits = 4 bytes)</strong>
+              <span>1 sign · 8 exponent (range ~10<sup>±38</sup>) · 23 mantissa (~7 decimal digits)</span>
+            </div>
+            <div class="bit-bar">
+              <div class="bit-seg bit-seg--sign" style="flex: 1;" title="1 sign bit">S</div>
+              <div class="bit-seg bit-seg--exp" style="flex: 8;" title="8 exponent bits">8 exp</div>
+              <div class="bit-seg bit-seg--man" style="flex: 23;" title="23 mantissa bits">23 mantissa (precision)</div>
+            </div>
+          </div>
+
+          <div class="bit-row">
+            <div class="bit-row__header">
+              <strong>FP16 (Half Precision · 16 bits = 2 bytes)</strong>
+              <span>1 sign · 5 exponent (narrower range ~10<sup>±5</sup>) · 10 mantissa</span>
+            </div>
+            <div class="bit-bar">
+              <div class="bit-seg bit-seg--sign" style="flex: 1;">S</div>
+              <div class="bit-seg bit-seg--exp" style="flex: 5;">5 exp</div>
+              <div class="bit-seg bit-seg--man" style="flex: 10;">10 mantissa</div>
+              <div class="bit-seg bit-seg--unused" style="flex: 16;">50% memory saved</div>
+            </div>
+          </div>
+
+          <div class="bit-row">
+            <div class="bit-row__header">
+              <strong>BF16 (Brain Float 16 · 16 bits = 2 bytes)</strong>
+              <span>1 sign · 8 exponent (full FP32 range!) · 7 mantissa</span>
+            </div>
+            <div class="bit-bar">
+              <div class="bit-seg bit-seg--sign" style="flex: 1;">S</div>
+              <div class="bit-seg bit-seg--exp" style="flex: 8;">8 exp (same as FP32)</div>
+              <div class="bit-seg bit-seg--man" style="flex: 7;">7 man</div>
+              <div class="bit-seg bit-seg--unused" style="flex: 16;">50% memory saved</div>
+            </div>
+          </div>
+        </div>
+
+        <p>
+          Notice <em>why</em> <code>BF16</code> became the workhorse of modern LLM training: gradients in deep networks can span many orders of magnitude (risking underflow to zero in <code>FP16</code>'s 5-bit exponent), whereas coarse mantissa rounding mostly averages out across noisy mini-batch sums—provided master weight updates still accumulate in 32-bit precision.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="tensors">2.2 Tensors</h2>
+        <p>
+          GPUs and deep learning frameworks such as <strong>PyTorch</strong> or <strong>JAX</strong> represent every numerical quantity as a <strong>tensor</strong>: a multidimensional array of scalars indexed along <math><mi>D</mi></math> discrete axes, belonging to <math><msup><mi>ℝ</mi><mrow><msub><mi>N</mi><mn>1</mn></msub><mo>×</mo><mo>⋯</mo><mo>×</mo><msub><mi>N</mi><mi>D</mi></msub></mrow></msup></math>. Tensors generalize scalars (0 axes), vectors (1 axis), and matrices (2 axes) to arbitrary rank.
+        </p>
+        <p>
+          Inside a running model, tensors play three distinct roles simultaneously:
+        </p>
+        <ol>
+          <li><strong>Signals</strong> fed into or predicted by the network (images, audio spectrograms, token IDs),</li>
+          <li><strong>Trainable parameters</strong> (weight matrices, convolution kernels, bias vectors), and</li>
+          <li><strong>Activations</strong>—the intermediate tensors produced layer-by-layer during evaluation (named by analogy to biological neuron firing, and crucial to memory budgeting during training in §3.4).</li>
+        </ol>
+
+        <h3 id="tensor-shapes">Standard Shape &amp; Channel Conventions</h3>
+        <p>
+          Reading deep learning papers and code fluently requires instant comfort with how real-world modalities map onto tensor axes:
+        </p>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Modality / Object</th>
+                <th>Typical Shape</th>
+                <th>Axis Meaning &amp; Practical Gotchas</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Time series / Sequence</strong></td>
+                <td><math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math> or <math><mrow><mi>D</mi><mo>×</mo><mi>T</mi></mrow></math></td>
+                <td><math><mi>T</mi></math> = sequence duration/length; <math><mi>D</mi></math> = feature width (number of <strong>channels</strong>) at each step. Transformers prefer <math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math>; 1D convolutions historically expect <math><mrow><mi>D</mi><mo>×</mo><mi>T</mi></mrow></math>.</td>
+              </tr>
+              <tr>
+                <td><strong>2D spatial signal (Image / Feature map)</strong></td>
+                <td><math><mrow><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math></td>
+                <td><math><mrow><mi>D</mi><mo>=</mo><mn>3</mn></mrow></math> for raw RGB images, growing up to several thousand channels inside large vision models. <math><mi>H</mi></math> = height (rows), <math><mi>W</mi></math> = width (columns).</td>
+              </tr>
+              <tr>
+                <td><strong>Batched 2D images</strong><br><small>(Fleuret's example: 50 RGB images at 32×24 resolution)</small></td>
+                <td><math><mrow><mn>50</mn><mo>×</mo><mn>3</mn><mo>×</mo><mn>24</mn><mo>×</mo><mn>32</mn></mrow></math></td>
+                <td>Watch the axis order! Image resolutions are spoken as <em>width × height</em> (<math><mrow><mn>32</mn><mo>×</mo><mn>24</mn></mrow></math>), whereas matrix/tensor indexing puts row height (<math><mrow><mi>H</mi><mo>=</mo><mn>24</mn></mrow></math>) before column width (<math><mrow><mi>W</mi><mo>=</mo><mn>32</mn></mrow></math>): <math><mrow><mi>B</mi><mo>×</mo><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="strides-views">Separating Shape Metadata from Physical Storage (Zero-Copy Views)</h3>
+        <p>
+          Deep learning libraries expose hundreds of operations spanning linear algebra, slicing, permutation, and domain-specific primitives (Chapter 4). A naive implementation that allocated a fresh array and copied millions of floats every time you transposed a matrix or sliced a sub-tensor would choke GPU memory bandwidth immediately.
+        </p>
+        <p>
+          Instead, frameworks like PyTorch and JAX <strong>strictly separate a tensor's logical shape from the physical layout of its coefficients in memory</strong>:
+        </p>
+        <ul>
+          <li><strong>Physical Storage:</strong> A flat, 1-dimensional contiguous buffer of numbers sitting in RAM/VRAM.</li>
+          <li><strong>Logical View Header:</strong> Three tiny integers/tuples—an <code>offset</code>, a <code>shape</code> <math><mrow><mo>(</mo><msub><mi>N</mi><mn>0</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>N</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>)</mo></mrow></math>, and <code>strides</code> <math><mrow><mo>(</mo><msub><mi>s</mi><mn>0</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>s</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>)</mo></mrow></math> specifying how many flat memory slots to step when advancing by 1 along each axis:</li>
+        </ul>
+
+        <math display="block">
+          <mrow>
+            <mtext>storage_index</mtext><mo>[</mo><msub><mi>i</mi><mn>0</mn></msub><mo>,</mo><msub><mi>i</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>i</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>]</mo>
+            <mo>=</mo>
+            <mtext>offset</mtext>
+            <mo>+</mo>
+            <munderover><mo>∑</mo><mrow><mi>d</mi><mo>=</mo><mn>0</mn></mrow><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></munderover>
+            <msub><mi>i</mi><mi>d</mi></msub><mo>·</mo><msub><mi>s</mi><mi>d</mi></msub>
+          </mrow>
+        </math>
+
+        <p>
+          Because of this indirection, <strong>reshaping, transposing, slicing, and broadcasting execute in <math><mrow><mi>O</mi><mo>(</mo><mn>1</mn><mo>)</mo></mrow></math> time with zero coefficient copying</strong>—they only allocate a tiny header pointing at the exact same underlying buffer! Try each operation in the inspector below and watch how the 12-element physical buffer never moves:
+        </p>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 2: ZERO-COPY TENSOR STRIDES -->
+        <section class="sandbox" id="stride-lab" aria-label="Interactive Zero-Copy Tensor View and Stride Inspector">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: How Tensor Views Work Without Copying Memory</h3>
+            <span class="sandbox__hint">Hover or click any logical tensor cell to trace its physical RAM slot</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Tensor view operations">
+            <button type="button" class="preset-btn" data-view="base" aria-pressed="true">Base X (3×4)</button>
+            <button type="button" class="preset-btn" data-view="transpose" aria-pressed="false">Transpose X.T (4×3)</button>
+            <button type="button" class="preset-btn" data-view="reshape" aria-pressed="false">Reshape (2×6)</button>
+            <button type="button" class="preset-btn" data-view="slice" aria-pressed="false">Slice X[1:3, 1:3]</button>
+            <button type="button" class="preset-btn" data-view="broadcast" aria-pressed="false">Broadcast Row (stride=0)</button>
+          </div>
+
+          <div class="stride-explorer">
+            <div class="sandbox__metrics" style="margin-block: 0;">
+              <div class="metric-box">
+                <span class="metric-box__label">View Shape</span>
+                <span class="metric-box__value" id="meta-shape">[3, 4]</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-box__label">View Strides</span>
+                <span class="metric-box__value" id="meta-strides">(4, 1)</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-box__label">Storage Offset</span>
+                <span class="metric-box__value" id="meta-offset">0</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-box__label">Memory Layout</span>
+                <span class="metric-box__value" id="meta-contig" style="font-size: 0.82rem;">Yes (row-major)</span>
+              </div>
+            </div>
+
+            <div class="stride-grid-area">
+              <div>
+                <div style="font-size: 0.78rem; font-weight: 700; color: var(--text-secondary); margin-block-end: 0.4rem;">
+                  Logical Tensor View
+                </div>
+                <div id="tensor-2d-grid" class="tensor-2d"></div>
+              </div>
+
+              <div class="memory-strip-wrap">
+                <div class="memory-strip__label">
+                  <span>Underlying 1D Physical GPU Storage (12 floats — never copied!)</span>
+                  <span>@0 … @11</span>
+                </div>
+                <div id="memory-strip" class="memory-strip"></div>
+                <div id="stride-formula" class="formula-readout"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <h3>Tensors as a Stack-Wide Contract</h3>
+        <p>
+          In practice, virtually any numerical algorithm—from pairwise graph distances to masked sequence attention—can be rewritten as compositions of elementary tensor operations. Doing so eliminates sequential <code>for</code> loops in high-level languages like Python (where interpreter dispatch per scalar is thousands of times slower than the arithmetic itself) and prevents fragmented, ad-hoc memory management.
+        </p>
+        <p>
+          More deeply, tensors act as a <strong>shared contract across every human and layer in the computing stack</strong>. Chip architects designing systolic arrays, driver engineers tuning cache pre-fetchers, compiler writers fusing CUDA/Triton kernels, and researchers inventing new architectures all know in advance that data will arrive in dense, strided, block-decomposable tensors. That predictability of memory locality is what lets a few lines of Python drive a GPU near its physical speed of light.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="checkpoints">Quick Intuition Checkpoints</h2>
+
+        <details class="qa-card">
+          <summary>1. Why does doubling a GPU's number of ALU cores often fail to speed up single-sample (<math><mrow><mi>B</mi><mo>=</mo><mn>1</mn></mrow></math>) inference?</summary>
+          <p>
+            At <math><mrow><mi>B</mi><mo>=</mo><mn>1</mn></mrow></math>, every weight fetched from GPU DRAM is used for just one multiply-add before the next weight is needed. The ALUs spend almost all their cycles stalled waiting on VRAM bandwidth. Only higher memory bandwidth, smaller weight encodings (quantization, §8.2), or batching multiple requests together speeds up a memory-bound workload.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>2. You transpose a <math><mrow><mn>10000</mn><mo>×</mo><mn>10000</mn></mrow></math> matrix <code>A</code> in PyTorch via <code>B = A.T</code> and it finishes in ~1 microsecond. Why—and when do you pay a cost later?</summary>
+          <p>
+            <code>A.T</code> performs zero memory copies: it creates a new tensor header pointing to <code>A</code>'s storage with strides swapped from <code>(10000, 1)</code> to <code>(1, 10000)</code>. You only pay a copy cost later if you invoke an operation (like certain views/reshapes) that requires elements to sit sequentially in row-major order (<code>B.contiguous()</code>), though modern BLAS libraries (cuBLAS) natively accept transposed strides directly inside matrix multiplication!
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>3. A dataset contains 128 grayscale ultrasound frames of width 320 pixels and height 240 pixels. What is the standard PyTorch tensor shape?</summary>
+          <p>
+            <math><mrow><mn>128</mn><mo>×</mo><mn>1</mn><mo>×</mo><mn>240</mn><mo>×</mo><mn>320</mn></mrow></math> (<math><mrow><mi>B</mi><mo>×</mo><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>): batch size 128, 1 grayscale channel, height 240 rows, and width 320 columns.
+          </p>
+        </details>
+
+        <nav class="chapter-nav" aria-label="Chapter pagination">
+          <a href="01-machine-learning.html">← Chapter 1 · Machine Learning</a>
+          <a href="03-training.html">Next: Chapter 3 · Training →</a>
+        </nav>
+
+        <footer class="site-footer">
+          <p>
+            Adapted and expanded from Chapter 2 (pp. 20–24) of <em>The Little Book of Deep Learning</em> (v1.3) by François Fleuret (<a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">official PDF</a>). Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.
+          </p>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/ch02-widgets.js" defer></script>
+</body>
+</html>

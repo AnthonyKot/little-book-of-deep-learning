@@ -1,0 +1,1271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>The Missing Bits &amp; Landmark Papers — The Little Book of Deep Learning</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+  <div class="progress-bar" aria-hidden="true">
+    <div id="progress-fill" class="progress-bar__fill"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="../index.html">
+        <span>← Contents</span>
+        <span class="brand__badge">Epilogue · Missing Bits</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell page-shell--with-toc">
+    <aside class="sidebar-toc" aria-label="Chapter sections">
+      <p class="sidebar-toc__title">On this page</p>
+      <ul class="sidebar-toc__list">
+        <li><a href="#why-missing-bits">Five essential pillars</a></li>
+        <li><a href="#rnns-ssms">9.1 RNNs &amp; State Space Models</a></li>
+        <li><a href="#bptt-gating">↳ Unfolding, BPTT &amp; gating</a></li>
+        <li><a href="#parallel-scan">↳ Associative scans (S4 &amp; Mamba)</a></li>
+        <li><a href="#scan-lab">Interactive: O(T) vs. O(log T) scan</a></li>
+        <li><a href="#autoencoders-vaes">9.2 Autoencoders &amp; VAEs</a></li>
+        <li><a href="#vae-elbo">↳ ELBO &amp; reparameterization</a></li>
+        <li><a href="#gans">9.3 Generative Adversarial Nets</a></li>
+        <li><a href="#gnns">9.4 Graph Neural Networks</a></li>
+        <li><a href="#gnn-lab">Interactive: GNN message passing</a></li>
+        <li><a href="#self-supervised">9.5 Self-Supervised Learning</a></li>
+        <li><a href="#checkpoints">Intuition checkpoints</a></li>
+        <li><a href="#bibliography">9.6 Landmark Bibliography (78)</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <article class="prose">
+        <div class="chapter-kicker">Epilogue &amp; Reference · The Missing Bits &amp; Bibliography (Fleuret pp. 161–178)</div>
+        <h1>The Missing Bits &amp; Landmark Papers</h1>
+        <p class="chapter-Lead">
+          To keep the main arc focused on residual networks, Transformers, diffusion, and the modern LLM stack, the preceding chapters deliberately stepped past five major families of deep architectures and training paradigms. Each of these "missing bits" either forged the mathematical tools that made deep learning possible—or remains indispensable today when sequences grow to millions of tokens, data lives on irregular graphs, or supervision must emerge without human labels.
+        </p>
+
+        <section class="calibration-card" aria-label="Chapter adaptation summary">
+          <div class="calibration-card__header">
+            <span>Full-Depth Edition · Epilogue &amp; Complete Bibliography</span>
+            <span class="calibration-pill">Full Book Scope + Structural Math</span>
+          </div>
+          <div class="calibration-card__grid">
+            <div>
+              <strong>Complete Book Coverage:</strong> Recurrent Neural Networks (LSTM, GRU), parallel affine recurrences (QRNN, S4, Mamba), Autoencoders &amp; VAEs, Generative Adversarial Networks (GANs), Graph Neural Networks (GNNs), Self-Supervised Learning (GPT, BERT, iBOT, Barlow Twins), and all 78 cited references.
+            </div>
+            <div>
+              <strong>Widened Explanations:</strong> Explicit associative <math><mrow><mn>2</mn><mo>×</mo><mn>2</mn></mrow></math> prefix-scan algebra, VAE ELBO &amp; reparameterization geometry, GAN Nash equilibrium vs. mode collapse, GNN permutation equivariance &amp; over-smoothing, and cross-correlation decorrelation.
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="why-missing-bits">Why These Five Pillars Complete the Picture</h2>
+        <p>
+          Looking back across Chapters 1 through 8, almost every modern flagship system—from ResNet-50 and CLIP to GPT-4 and denoising diffusion—draws silently on ideas first hammered out in five adjacent arenas. Recurrent networks forced researchers to confront vanishing gradients across hundreds of composed steps, giving birth to gating and rectifier culture long before 100-layer vision backbones existed. Autoencoders and VAEs established low-dimensional continuous latent spaces—the very spaces inside which modern latent diffusion models synthesize high-resolution images today. GANs proved that neural networks could critique perceptual realism far better than pixel-wise squared error. Graph Neural Networks freed convolution from rigid Euclidean pixel lattices so deep learning could reason directly over molecules, proteins, and 3D meshes. And Self-Supervised Learning supplied the data engine that turns raw, unlabeled web corpora into general-purpose representations.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="rnns-ssms">9.1 Recurrent Neural Networks &amp; Modern State Space Models</h2>
+        <p>
+          Before attention models demonstrated superior scaling (§4.8, §5.3), <strong>Recurrent Neural Networks (RNNs)</strong> were the undisputed workhorse for temporal sequences such as natural language, speech waveforms, and control trajectories. Rather than inspecting an entire length-<math><mi>T</mi></math> sequence simultaneously, an RNN steps through inputs <math><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><msub><mi>x</mi><mn>2</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub></mrow></math> one element at a time while maintaining a compact internal <strong>hidden state</strong> <math><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> that acts as a running summary of everything observed up to step <math><mi>t</mi></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>h</mi><mi>t</mi></msub>
+            <mo>=</mo>
+            <mi>f</mi><mo>(</mo><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><msub><mi>x</mi><mi>t</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo>
+            <mo>,</mo>
+            <mspace width="1.8em"></mspace>
+            <mtext>e.g. classical Elman RNN: </mtext>
+            <msub><mi>h</mi><mi>t</mi></msub>
+            <mo>=</mo>
+            <mi>tanh</mi><mo>(</mo><msub><mi>W</mi><mi>h</mi></msub><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>+</mo><msub><mi>W</mi><mi>x</mi></msub><msub><mi>x</mi><mi>t</mi></msub><mo>+</mo><mi>b</mi><mo>)</mo>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Notice the architectural elegance of this recurrence: the parameter vector <math><mi>w</mi></math> has a fixed size independent of sequence length <math><mi>T</mi></math>, and during inference generating step <math><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></math> requires <math><mrow><mi>O</mi><mo>(</mo><mn>1</mn><mo>)</mo></mrow></math> memory and compute because the entire past is compressed into the single vector <math><msub><mi>h</mi><mi>t</mi></msub></math> (contrast this with a Transformer's growing key-value cache, which costs <math><mrow><mi>O</mi><mo>(</mo><mi>t</mi><mo>)</mo></mrow></math> per new token).
+        </p>
+
+        <h3 id="bptt-gating">Unfolding in Time, Vanishing Gradients, and Dynamic Gating</h3>
+        <p>
+          To train a recurrent network with gradient descent, we <strong>unfold it in time</strong>: writing <math><mrow><msub><mi>h</mi><mi>T</mi></msub><mo>=</mo><mi>f</mi><mo>(</mo><mi>f</mi><mo>(</mo><mo>⋯</mo><mi>f</mi><mo>(</mo><msub><mi>h</mi><mn>0</mn></msub><mo>,</mo><msub><mi>x</mi><mn>1</mn></msub><mo>)</mo><mo>⋯</mo><mo>,</mo><msub><mi>x</mi><mrow><mi>T</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>)</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo></mrow></math> exposes the recurrence as a <math><mi>T</mi></math>-layer deep neural network whose layers all share the exact same weights <math><mi>w</mi></math>. Applying standard backpropagation to this unfolded graph—known as <strong>Backpropagation Through Time (BPTT)</strong>—propagates a loss gradient from time <math><mi>T</mi></math> back to an earlier step <math><mrow><mi>s</mi><mo>≪</mo><mi>T</mi></mrow></math> via an iterated product of step-to-step Jacobians:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mfrac>
+              <mrow><mo>∂</mo><msub><mi>h</mi><mi>T</mi></msub></mrow>
+              <mrow><mo>∂</mo><msub><mi>h</mi><mi>s</mi></msub></mrow>
+            </mfrac>
+            <mo>=</mo>
+            <munderover>
+              <mo>∏</mo>
+              <mrow><mi>k</mi><mo>=</mo><mi>s</mi><mo>+</mo><mn>1</mn></mrow>
+              <mi>T</mi>
+            </munderover>
+            <mfrac>
+              <mrow><mo>∂</mo><msub><mi>h</mi><mi>k</mi></msub></mrow>
+              <mrow><mo>∂</mo><msub><mi>h</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow>
+            </mfrac>
+            <mo>=</mo>
+            <munderover>
+              <mo>∏</mo>
+              <mrow><mi>k</mi><mo>=</mo><mi>s</mi><mo>+</mo><mn>1</mn></mrow>
+              <mi>T</mi>
+            </munderover>
+            <mrow>
+              <mo>diag</mo><mspace width="-0.15em"></mspace><mo>(</mo><mn>1</mn><mo>−</mo><msubsup><mi>h</mi><mi>k</mi><mn>2</mn></msubsup><mo>)</mo><mspace width="0.15em"></mspace><msub><mi>W</mi><mi>h</mi></msub>
+            </mrow>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Because the <em>same</em> transition operator <math><msub><mi>W</mi><mi>h</mi></msub></math> and saturating <math><mi>tanh</mi></math> derivative (<math><mrow><mo>≤</mo><mn>1</mn></mrow></math>) multiply across hundreds of time steps, RNNs served as the historical crucible for the vanishing and exploding gradient pathologies (§3.4, Pascanu et al., 2013). If the spectral radius of <math><mrow><mo>∂</mo><msub><mi>h</mi><mi>k</mi></msub><mo>/</mo><mo>∂</mo><msub><mi>h</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow></math> exceeds <math><mn>1</mn></math>, gradients blow up exponentially (motivating gradient norm clipping); if it is strictly below <math><mn>1</mn></math>, signals from early tokens decay exponentially to zero before affecting weights.
+        </p>
+        <p>
+          Overcoming this temporal barrier directly prompted two foundational ideas now ubiquitous across deep architectures: non-saturating <strong>rectifiers</strong> (§4.3) and <strong>gating</strong>—a dynamic, input-modulated form of skip connection (§4.7). Both <strong>Long Short-Term Memory (LSTM)</strong> (Hochreiter and Schmidhuber, 1997) and the streamlined <strong>Gated Recurrent Unit (GRU)</strong> (Cho et al., 2014) replace destructive state overwriting with an additive memory highway controlled by sigmoid gates in <math><mrow><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow></math>. In an LSTM, a dedicated cell state <math><msub><mi>c</mi><mi>t</mi></msub></math> evolves via a forget gate <math><msub><mi>f</mi><mi>t</mi></msub></math> and input gate <math><msub><mi>i</mi><mi>t</mi></msub></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>c</mi><mi>t</mi></msub>
+            <mo>=</mo>
+            <msub><mi>f</mi><mi>t</mi></msub><mo>⊙</mo><msub><mi>c</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub>
+            <mo>+</mo>
+            <msub><mi>i</mi><mi>t</mi></msub><mo>⊙</mo><msub><mover><mi>c</mi><mo>~</mo></mover><mi>t</mi></msub>
+            <mo>,</mo>
+            <mspace width="1.6em"></mspace>
+            <mtext>or in a GRU: </mtext>
+            <msub><mi>h</mi><mi>t</mi></msub>
+            <mo>=</mo>
+            <mo>(</mo><mn>1</mn><mo>−</mo><msub><mi>z</mi><mi>t</mi></msub><mo>)</mo><mo>⊙</mo><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub>
+            <mo>+</mo>
+            <msub><mi>z</mi><mi>t</mi></msub><mo>⊙</mo><msub><mover><mi>h</mi><mo>~</mo></mover><mi>t</mi></msub>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Geometrically, whenever the network learns to set <math><mrow><msub><mi>f</mi><mi>t</mi></msub><mo>≈</mo><mn>1</mn></mrow></math> (or update gate <math><mrow><msub><mi>z</mi><mi>t</mi></msub><mo>≈</mo><mn>0</mn></mrow></math>) on irrelevant intermediate tokens, the Jacobian <math><mrow><mo>∂</mo><msub><mi>c</mi><mi>t</mi></msub><mo>/</mo><mo>∂</mo><msub><mi>c</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow></math> becomes the identity matrix! Information—and backward gradients—ride unimpeded across hundreds of steps, foreshadowing ResNet's static residual connection <math><mrow><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>=</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>+</mo><mi>f</mi><mo>(</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>)</mo></mrow></math> nearly two decades before ResNets transformed computer vision.
+        </p>
+
+        <h3 id="parallel-scan">The <math><mrow><mi>O</mi><mo>(</mo><mi>T</mi><mo>)</mo></mrow></math> Serial Bottleneck vs. Parallel Linear Recurrences (QRNN, S4, Mamba)</h3>
+        <p>
+          If LSTMs and GRUs solved long-range memory, why did Transformers overtake them so decisively after 2017? The culprit is hardware parallelism (§2.1). In any non-linear recurrence <math><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>=</mo><mi>tanh</mi><mo>(</mo><msub><mi>W</mi><mi>h</mi></msub><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>+</mo><msub><mi>u</mi><mi>t</mi></msub><mo>)</mo></mrow></math>, evaluating step <math><mi>t</mi></math> strictly requires the numerical vector <math><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></math> to finish first. Even if a training sequence <math><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub></mrow></math> sits completely in GPU VRAM at step zero, training must execute <math><mi>T</mi></math> sequential kernel launches, taking wall-clock time <math><mrow><mi>O</mi><mo>(</mo><mi>T</mi><mo>)</mo></mrow></math>. A causal Transformer, by contrast, replaces state-to-state recurrence with masked all-pairs dot products across the sequence, running in <strong><math><mrow><mi>O</mi><mo>(</mo><mn>1</mn><mo>)</mo></mrow></math> sequential depth</strong> when enough GPU cores are available—at the price of <math><mrow><mi>O</mi><mo>(</mo><msup><mi>T</mi><mn>2</mn></msup><mo>)</mo></mrow></math> compute and memory.
+        </p>
+        <p>
+          Can we get the best of both worlds—<math><mrow><mi>O</mi><mo>(</mo><mi>T</mi><mo>)</mo></mrow></math> work and <math><mrow><mi>O</mi><mo>(</mo><mn>1</mn><mo>)</mo></mrow></math>-memory recurrent inference <em>plus</em> parallel GPU training? Yes, via a remarkable algebraic insight exploited by <strong>Quasi-Recurrent Neural Networks (QRNN)</strong> (Bradbury et al., 2016), <strong>Structured State Spaces (S4)</strong> (Gu et al., 2021), and <strong>Mamba</strong> (Gu and Dao, 2023): <strong>remove the point-wise non-linearity from the state-to-state transition so each recurrent step <math><msub><mi>f</mi><mi>t</mi></msub></math> is affine in <math><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></math></strong> (while keeping rich non-linearities in the surrounding input/output MLP projections):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>h</mi><mi>t</mi></msub>
+            <mo>=</mo>
+            <msub><mi>f</mi><mi>t</mi></msub><mo>(</mo><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>)</mo>
+            <mo>=</mo>
+            <msub><mi>A</mi><mi>t</mi></msub><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub>
+            <mo>+</mo>
+            <msub><mi>b</mi><mi>t</mi></msub>
+            <mo>,</mo>
+            <mspace width="1.6em"></mspace>
+            <mtext>where </mtext>
+            <msub><mi>b</mi><mi>t</mi></msub><mo>=</mo><msub><mi>B</mi><mi>t</mi></msub><msub><mi>x</mi><mi>t</mi></msub>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Why Affine Recurrences Parallelize: Explicit Associative Composition</p>
+          <p>
+            Function composition is always associative, <math><mrow><mo>(</mo><msub><mi>f</mi><mn>3</mn></msub><mo>∘</mo><msub><mi>f</mi><mn>2</mn></msub><mo>)</mo><mo>∘</mo><msub><mi>f</mi><mn>1</mn></msub><mo>=</mo><msub><mi>f</mi><mn>3</mn></msub><mo>∘</mo><mo>(</mo><msub><mi>f</mi><mn>2</mn></msub><mo>∘</mo><msub><mi>f</mi><mn>1</mn></msub><mo>)</mo></mrow></math>, <em>provided we have a finite closed-form representation for composed functions</em>! For non-linear <math><mrow><mi>tanh</mi><mo>(</mo><mi>W</mi><mo>(</mo><mi>tanh</mi><mo>(</mo><mi>W</mi><mi>h</mi><mo>+</mo><msub><mi>b</mi><mn>1</mn></msub><mo>)</mo><mo>)</mo><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub><mo>)</mo></mrow></math>, composing two steps does not collapse—you cannot simplify the outer <math><mi>tanh</mi></math> until <math><mi>h</mi></math> is known.
+          </p>
+          <p>
+            When <math><mrow><msub><mi>f</mi><mi>t</mi></msub><mo>(</mo><mi>h</mi><mo>)</mo><mo>=</mo><msub><mi>A</mi><mi>t</mi></msub><mi>h</mi><mo>+</mo><msub><mi>b</mi><mi>t</mi></msub></mrow></math> is affine (typically with diagonal <math><msub><mi>A</mi><mi>t</mi></msub></math>, so matrix products become fast element-wise products), composing <math><msub><mi>f</mi><mn>2</mn></msub></math> after <math><msub><mi>f</mi><mn>1</mn></msub></math> yields another affine map of the exact same form:
+          </p>
+          <math display="block">
+            <mrow>
+              <mo>(</mo><msub><mi>f</mi><mn>2</mn></msub><mo>∘</mo><msub><mi>f</mi><mn>1</mn></msub><mo>)</mo><mo>(</mo><mi>h</mi><mo>)</mo>
+              <mo>=</mo>
+              <msub><mi>A</mi><mn>2</mn></msub><mo>(</mo><msub><mi>A</mi><mn>1</mn></msub><mi>h</mi><mo>+</mo><msub><mi>b</mi><mn>1</mn></msub><mo>)</mo><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub>
+              <mo>=</mo>
+              <mo>(</mo><msub><mi>A</mi><mn>2</mn></msub><msub><mi>A</mi><mn>1</mn></msub><mo>)</mo><mi>h</mi>
+              <mo>+</mo>
+              <mo>(</mo><msub><mi>A</mi><mn>2</mn></msub><msub><mi>b</mi><mn>1</mn></msub><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub><mo>)</mo>
+              <mo>.</mo>
+            </mrow>
+          </math>
+          <p>
+            You can see this instantaneously by embedding each step as a <math><mrow><mn>2</mn><mo>×</mo><mn>2</mn></mrow></math> homogeneous block matrix (or tuple <math><mrow><mo>(</mo><msub><mi>A</mi><mi>t</mi></msub><mo>,</mo><msub><mi>b</mi><mi>t</mi></msub><mo>)</mo></mrow></math>):
+          </p>
+          <math display="block">
+            <mrow>
+              <mrow>
+                <mo>(</mo>
+                <mtable>
+                  <mtr><mtd><msub><mi>A</mi><mn>2</mn></msub></mtd><mtd><msub><mi>b</mi><mn>2</mn></msub></mtd></mtr>
+                  <mtr><mtd><mn>0</mn></mtd><mtd><mn>1</mn></mtd></mtr>
+                </mtable>
+                <mo>)</mo>
+              </mrow>
+              <mrow>
+                <mo>(</mo>
+                <mtable>
+                  <mtr><mtd><msub><mi>A</mi><mn>1</mn></msub></mtd><mtd><msub><mi>b</mi><mn>1</mn></msub></mtd></mtr>
+                  <mtr><mtd><mn>0</mn></mtd><mtd><mn>1</mn></mtd></mtr>
+                </mtable>
+                <mo>)</mo>
+              </mrow>
+              <mo>=</mo>
+              <mrow>
+                <mo>(</mo>
+                <mtable>
+                  <mtr><mtd><mrow><msub><mi>A</mi><mn>2</mn></msub><msub><mi>A</mi><mn>1</mn></msub></mrow></mtd><mtd><mrow><msub><mi>A</mi><mn>2</mn></msub><msub><mi>b</mi><mn>1</mn></msub><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub></mrow></mtd></mtr>
+                  <mtr><mtd><mn>0</mn></mtd><mtd><mn>1</mn></mtd></mtr>
+                </mtable>
+                <mo>)</mo>
+              </mrow>
+              <mo>⟺</mo>
+              <mo>(</mo><msub><mi>A</mi><mn>2</mn></msub><mo>,</mo><msub><mi>b</mi><mn>2</mn></msub><mo>)</mo>
+              <mo>∙</mo>
+              <mo>(</mo><msub><mi>A</mi><mn>1</mn></msub><mo>,</mo><msub><mi>b</mi><mn>1</mn></msub><mo>)</mo>
+              <mo>=</mo>
+              <mo>(</mo><msub><mi>A</mi><mn>2</mn></msub><msub><mi>A</mi><mn>1</mn></msub><mo>,</mo><mspace width="0.25em"></mspace><msub><mi>A</mi><mn>2</mn></msub><msub><mi>b</mi><mn>1</mn></msub><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub><mo>)</mo>
+              <mo>.</mo>
+            </mrow>
+          </math>
+          <p>
+            Because matrix multiplication is associative, we can pair adjacent steps <math><mrow><mo>(</mo><mn>1</mn><mo>,</mo><mn>2</mn><mo>)</mo><mo>,</mo><mo>(</mo><mn>3</mn><mo>,</mo><mn>4</mn><mo>)</mo><mo>,</mo><mo>…</mo><mo>,</mo><mo>(</mo><mi>T</mi><mo>−</mo><mn>1</mn><mo>,</mo><mi>T</mi><mo>)</mo></mrow></math> simultaneously on thousands of GPU cores, then pair those pairs in a binary tree!
+          </p>
+        </div>
+
+        <p>
+          As Fleuret notes, this affine structure unlocks two distinct parallel speed regimes depending on whether the transition dynamics vary with time <math><mi>t</mi></math>:
+        </p>
+        <ol>
+          <li>
+            <strong>Time-Invariant Dynamics (<math><mrow><msub><mi>A</mi><mi>t</mi></msub><mo>=</mo><mi>A</mi></mrow></math>, <math><mrow><msub><mi>B</mi><mi>t</mi></msub><mo>=</mo><mi>B</mi></mrow></math>) → <math><mrow><mi>O</mi><mo>(</mo><mn>1</mn><mo>)</mo></mrow></math> Parallel Depth (S4):</strong>
+            When <math><mi>A</mi></math> and <math><mi>B</mi></math> are fixed across the sequence (derived in S4 from structured continuous-time differential equations), unrolling <math><mrow><msub><mi>h</mi><mn>0</mn></msub><mo>=</mo><mn>0</mn></mrow></math> yields <math><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>=</mo><msubsup><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msubsup><msup><mi>A</mi><mi>k</mi></msup><mi>B</mi><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mi>k</mi></mrow></msub></mrow></math>. That is simply a 1D causal convolution with a precomputable global filter <math><mrow><mi>K</mi><mo>=</mo><mo>(</mo><mi>B</mi><mo>,</mo><mi>A</mi><mi>B</mi><mo>,</mo><mo>…</mo><mo>,</mo><msup><mi>A</mi><mrow><mi>T</mi><mo>−</mo><mn>1</mn></mrow></msup><mi>B</mi><mo>)</mo></mrow></math>, evaluable in constant parallel depth across abundant GPU units (or <math><mrow><mi>O</mi><mo>(</mo><mi>T</mi><mi>log</mi><mi>T</mi><mo>)</mo></mrow></math> work via Fast Fourier Transforms).
+          </li>
+          <li>
+            <strong>Time-Varying / Selective Dynamics (<math><mrow><msub><mi>A</mi><mi>t</mi></msub><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo><mo>,</mo><msub><mi>B</mi><mi>t</mi></msub><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math>) → <math><mrow><mi>O</mi><mo>(</mo><mi>log</mi><mi>T</mi><mo>)</mo></mrow></math> Parallel Prefix Scan (QRNN, Mamba):</strong>
+            Time-invariant filters treat every token identically—they cannot selectively ignore filler words while latching onto a key entity. <strong>Mamba</strong> makes the discretization step size and input matrices <em>functions of the current token <math><msub><mi>x</mi><mi>t</mi></msub></math></em>, recovering input-dependent gating while keeping <math><msub><mi>h</mi><mi>t</mi></msub></math> affine in <math><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></math>. Although convolution no longer applies, the binary operator <math><mo>∙</mo></math> remains associative, so a fused SRAM GPU <strong>parallel prefix scan</strong> computes all <math><mi>T</mi></math> states in just <math><mrow><msub><mi>log</mi><mn>2</mn></msub><mi>T</mi></mrow></math> parallel stages and <math><mrow><mi>O</mi><mo>(</mo><mi>T</mi><mo>)</mo></mrow></math> linear work!
+          </li>
+        </ol>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 1: SEQUENTIAL O(T) vs PARALLEL SCAN O(log T) -->
+        <section class="sandbox" id="scan-lab" aria-label="Interactive Sequential Recurrence vs Parallel Associative Scan Visualizer">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Sequential <math><mrow><mi>O</mi><mo>(</mo><mi>T</mi><mo>)</mo></mrow></math> Recurrence vs. <math><mrow><mi>O</mi><mo>(</mo><mi>log</mi><mi>T</mi><mo>)</mo></mrow></math> Associative Scan</h3>
+            <span class="sandbox__hint">Compare GPU clock-cycle depth across sequence models; hover any node to inspect composed spans</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Sequence computation mode">
+            <button type="button" class="preset-btn" data-scan-mode="scan" aria-pressed="true">Selective SSM / Mamba — Parallel Scan O(log₂ T)</button>
+            <button type="button" class="preset-btn" data-scan-mode="rnn" aria-pressed="false">Non-Linear RNN / LSTM — Serial Chain O(T)</button>
+            <button type="button" class="preset-btn" data-scan-mode="conv" aria-pressed="false">Time-Invariant S4 — Global Conv O(1) Depth</button>
+            <button type="button" class="preset-btn" id="btn-scan-play">▶ Animate Clock Cycles</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="scan-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Parallel Clock Depth</span>
+              <span class="metric-box__value" id="met-scan-depth">4 stages</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Depth Speedup (at T)</span>
+              <span class="metric-box__value" id="met-scan-speedup">4.0× (at T=1024 → 102×)</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Active / Completed Step</span>
+              <span class="metric-box__value" id="met-scan-progress">4 / 4 cycles</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Inspected Operator Composition</span>
+              <span class="metric-box__value" id="met-scan-inspected" style="font-size: 0.8rem;">Hover a node to inspect</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Sequence Length (<math><mi>T</mi></math> tokens)</span>
+                <span class="control-group__val" id="val-seq-len">T = 16</span>
+              </span>
+              <input type="range" id="ctrl-seq-len" min="0" max="2" step="1" value="1">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Scrub GPU Clock Cycle</span>
+                <span class="control-group__val" id="val-scan-step">Cycle 4 / 4</span>
+              </span>
+              <input type="range" id="ctrl-scan-step" min="0" max="4" step="1" value="4">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="autoencoders-vaes">9.2 Autoencoders &amp; Variational Autoencoders (VAEs)</h2>
+        <p>
+          Natural high-dimensional signals obey the <strong>manifold hypothesis</strong>: valid <math><mrow><mn>256</mn><mo>×</mo><mn>256</mn></mrow></math> RGB photographs do not fill <math><msup><mi>ℝ</mi><mrow><mn>196,608</mn></mrow></msup></math> uniformly, because uniform pixel noise almost never forms a face or a landscape. Instead, real data concentrates near a much lower-dimensional curved surface modulated by semantic degrees of freedom (pose, illumination, object geometry).
+        </p>
+        <p>
+          An <strong>autoencoder</strong> discovers a coordinate chart for this manifold without any labels by passing an input <math><mrow><mi>x</mi><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> through an hourglass bottleneck: an <strong>encoder</strong> <math><mrow><mi>z</mi><mo>=</mo><mi>e</mi><mo>(</mo><mi>x</mi><mo>;</mo><msub><mi>w</mi><mi>e</mi></msub><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>d</mi></msup></mrow></math> compresses the signal into a low-dimensional <strong>latent representation</strong> (<math><mrow><mi>d</mi><mo>≪</mo><mi>D</mi></mrow></math>), and a <strong>decoder</strong> <math><mrow><mover><mi>x</mi><mo>^</mo></mover><mo>=</mo><mi>g</mi><mo>(</mo><mi>z</mi><mo>;</mo><msub><mi>w</mi><mi>g</mi></msub><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> reconstructs the original signal by minimizing <math><msup><mrow><mo>∥</mo><mi>x</mi><mo>−</mo><mi>g</mi><mo>(</mo><mi>e</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>)</mo><mo>∥</mo></mrow><mn>2</mn></msup></math>. (When <math><mi>e</mi></math> and <math><mi>g</mi></math> are strictly linear, an autoencoder recovers the exact subspace of Principal Component Analysis; with deep convolutional and transposed-convolutional stacks, §4.2, it unrolls curved non-linear manifolds.)
+        </p>
+        <p>
+          Yet a deterministic bottleneck autoencoder is <em>not</em> a generative model. Because its sole objective is faithful reconstruction of training points, the encoder is free to scatter training examples into tiny, high-precision clusters separated by vast unvisited chasms in <math><msup><mi>ℝ</mi><mi>d</mi></msup></math>. If you draw a fresh vector <math><mi>z</mi></math> at random after training and pass it to the decoder <math><mrow><mi>g</mi><mo>(</mo><mi>z</mi><mo>)</mo></mrow></math>, you almost certainly land in one of those "dead zones" where the decoder has never been supervised—producing fractured, off-manifold artifacts.
+        </p>
+
+        <figure class="figure-card" aria-label="Geometric comparison of Deterministic Autoencoder dead zones versus Variational Autoencoder regularized latent space">
+          <svg viewBox="0 0 680 235" role="img" aria-label="Left: deterministic autoencoder maps inputs to isolated points leaving uncalibrated dead zones. Right: VAE maps inputs to overlapping Gaussian balls regularized toward N(0,I).">
+            <rect x="10" y="10" width="318" height="215" rx="10" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="169" y="34" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">Deterministic Autoencoder: "Swiss-Cheese" Space</text>
+            <circle cx="169" cy="126" r="72" fill="none" stroke="var(--border-subtle)" stroke-dasharray="4 4"/>
+            <!-- Isolated point islands -->
+            <circle cx="118" cy="88" r="4.5" fill="var(--accent)"/>
+            <circle cx="126" cy="83" r="4.5" fill="var(--accent)"/>
+            <circle cx="113" cy="96" r="4.5" fill="var(--accent)"/>
+            <circle cx="222" cy="95" r="4.5" fill="var(--accent-green)"/>
+            <circle cx="230" cy="103" r="4.5" fill="var(--accent-green)"/>
+            <circle cx="195" cy="168" r="4.5" fill="var(--accent-amber)"/>
+            <circle cx="204" cy="162" r="4.5" fill="var(--accent-amber)"/>
+            <!-- Dead zone sample -->
+            <circle cx="164" cy="128" r="6" fill="var(--accent-warm-soft)" stroke="var(--accent-warm)" stroke-width="2"/>
+            <text x="164" y="150" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" font-weight="700" fill="var(--accent-warm)">z_sample → Dead Zone!</text>
+            <text x="169" y="212" text-anchor="middle" font-family="var(--font-sans)" font-size="11" fill="var(--text-secondary)">Sharp point codes, zero incentive to fill gaps</text>
+
+            <rect x="352" y="10" width="318" height="215" rx="10" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="511" y="34" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">Variational Autoencoder: Smooth Prior Ball 𝒩(0, I)</text>
+            <circle cx="511" cy="126" r="74" fill="var(--accent-soft)" fill-opacity="0.28" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 3"/>
+            <!-- Overlapping Gaussian ellipsoids -->
+            <circle cx="482" cy="106" r="32" fill="var(--accent)" fill-opacity="0.18" stroke="var(--accent)" stroke-width="1.3"/>
+            <circle cx="536" cy="108" r="30" fill="var(--accent-green)" fill-opacity="0.18" stroke="var(--accent-green)" stroke-width="1.3"/>
+            <circle cx="514" cy="148" r="33" fill="var(--accent-amber)" fill-opacity="0.18" stroke="var(--accent-amber)" stroke-width="1.3"/>
+            <circle cx="511" cy="122" r="5.5" fill="var(--accent-green-soft)" stroke="var(--accent-green)" stroke-width="2"/>
+            <text x="511" y="126" dx="12" font-family="var(--font-mono)" font-size="10.5" font-weight="700" fill="var(--text-primary)">z ~ 𝒩(0, I) valid!</text>
+            <text x="511" y="212" text-anchor="middle" font-family="var(--font-sans)" font-size="11" fill="var(--text-secondary)">Noisy balls μ(x) ± σ(x) pack &amp; overlap smoothly</text>
+          </svg>
+          <figcaption>
+            <strong>Why VAEs can sample new data while plain autoencoders cannot:</strong> Injecting encoder noise <math><mrow><mi>σ</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math> forces the decoder to map entire neighborhoods robustly, while the KL penalty pulls all neighborhoods inside the unit Gaussian prior <math><mrow><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math> with no uncalibrated holes between them.
+          </figcaption>
+        </figure>
+
+        <h3 id="vae-elbo">The Variational Autoencoder (VAE), ELBO, and Reparameterization Trick</h3>
+        <p>
+          The <strong>Variational Autoencoder (VAE)</strong> proposed by Kingma and Welling (2013) turns the autoencoder into a principled probabilistic generative model by imposing a known prior distribution—almost always the standard isotropic normal <math><mrow><mi>p</mi><mo>(</mo><mi>z</mi><mo>)</mo><mo>=</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math>—onto the latent space. Instead of mapping <math><mi>x</mi></math> to a single point, a probabilistic encoder <math><mrow><msub><mi>q</mi><mi>ϕ</mi></msub><mo>(</mo><mi>z</mi><mo>∣</mo><mi>x</mi><mo>)</mo><mo>=</mo><mi>𝒩</mi><mo>(</mo><mi>z</mi><mo>;</mo><mi>μ</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>,</mo><mo>diag</mo><mo>(</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>(</mo><mi>x</mi><mo>)</mo><mo>)</mo><mo>)</mo></mrow></math> outputs a mean vector <math><mrow><mi>μ</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>d</mi></msup></mrow></math> and per-axis standard deviations <math><mrow><mi>σ</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>∈</mo><msubsup><mi>ℝ</mi><mo>+</mo><mi>d</mi></msubsup></mrow></math>. Since marginalizing the true log-likelihood <math><mrow><mi>log</mi><msub><mi>p</mi><mi>θ</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mi>log</mi><mo>∫</mo><msub><mi>p</mi><mi>θ</mi></msub><mo>(</mo><mi>x</mi><mo>∣</mo><mi>z</mi><mo>)</mo><mi>p</mi><mo>(</mo><mi>z</mi><mo>)</mo><mspace width="0.15em"></mspace><mi>d</mi><mi>z</mi></mrow></math> over all <math><mi>z</mi></math> is intractable, VAEs minimize the negative <strong>Evidence Lower Bound (ELBO)</strong>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>ℒ</mi><mtext>VAE</mtext></msub><mo>(</mo><mi>θ</mi><mo>,</mo><mi>ϕ</mi><mo>;</mo><mi>x</mi><mo>)</mo>
+            <mo>=</mo>
+            <munder>
+              <munder>
+                <mrow>
+                  <mo>−</mo><msub><mi>𝔼</mi><mrow><mi>z</mi><mo>∼</mo><msub><mi>q</mi><mi>ϕ</mi></msub><mo>(</mo><mi>z</mi><mo>∣</mo><mi>x</mi><mo>)</mo></mrow></msub>
+                  <mo>[</mo><mi>log</mi><msub><mi>p</mi><mi>θ</mi></msub><mo>(</mo><mi>x</mi><mo>∣</mo><mi>z</mi><mo>)</mo><mo>]</mo>
+                </mrow>
+                <mo>⏟</mo>
+              </munder>
+              <mtext>Reconstruction loss (e.g. MSE)</mtext>
+            </munder>
+            <mo>+</mo>
+            <munder>
+              <munder>
+                <mrow>
+                  <msub><mi>D</mi><mtext>KL</mtext></msub><mspace width="-0.15em"></mspace>
+                  <mrow>
+                    <mo>(</mo>
+                    <msub><mi>q</mi><mi>ϕ</mi></msub><mo>(</mo><mi>z</mi><mo>∣</mo><mi>x</mi><mo>)</mo>
+                    <mspace width="0.25em"></mspace><mo>∥</mo><mspace width="0.25em"></mspace>
+                    <mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo>
+                    <mo>)</mo>
+                  </mrow>
+                </mrow>
+                <mo>⏟</mo>
+              </munder>
+              <mrow>
+                <mfrac><mn>1</mn><mn>2</mn></mfrac>
+                <msubsup><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>d</mi></msubsup>
+                <mo>(</mo><msubsup><mi>μ</mi><mi>j</mi><mn>2</mn></msubsup><mo>+</mo><msubsup><mi>σ</mi><mi>j</mi><mn>2</mn></msubsup><mo>−</mo><mn>1</mn><mo>−</mo><mi>log</mi><msubsup><mi>σ</mi><mi>j</mi><mn>2</mn></msubsup><mo>)</mo>
+              </mrow>
+            </munder>
+            <mo>≥</mo>
+            <mo>−</mo><mi>log</mi><msub><mi>p</mi><mi>θ</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Every geometric property of a VAE emerges from the tug-of-war between these two terms:
+        </p>
+        <ul>
+          <li><strong>The reconstruction term</strong> wants zero ambiguity: left alone, it would shrink <math><mrow><mi>σ</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>→</mo><mn>0</mn></mrow></math> and hurl <math><mrow><mi>μ</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math> far apart for every sample, reverting to a deterministic Swiss-cheese autoencoder.</li>
+          <li><strong>The KL-divergence regularizer</strong> penalizes <math><mrow><msubsup><mi>μ</mi><mi>j</mi><mn>2</mn></msubsup></mrow></math> (pulling code centers back inside the unit sphere near the origin) and penalizes <math><mrow><mo>−</mo><mi>log</mi><msubsup><mi>σ</mi><mi>j</mi><mn>2</mn></msubsup></mrow></math> (forcing every code to stay a fuzzy cloud of non-zero radius). Because the decoder must reconstruct <math><mi>x</mi></math> accurately from <em>any</em> jittered point inside <math><mrow><mi>μ</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>±</mo><mi>σ</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math>, semantically similar inputs pack adjacent to one another and latent interpolations decode cleanly. After training, we discard the encoder, draw <math><mrow><mi>z</mi><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math>, and pass <math><mi>z</mi></math> through the decoder to synthesize new samples!</li>
+        </ul>
+        <p>
+          One technical obstacle remains: during training, how do we backpropagate gradients with respect to encoder parameters <math><mi>ϕ</mi></math> through a random sampling operation <math><mrow><mi>z</mi><mo>∼</mo><mi>𝒩</mi><mo>(</mo><msub><mi>μ</mi><mi>ϕ</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>,</mo><msubsup><mi>σ</mi><mi>ϕ</mi><mn>2</mn></msubsup><mo>(</mo><mi>x</mi><mo>)</mo><mo>)</mo></mrow></math>? Autograd (§3.4) cannot differentiate a random number generator directly. Kingma and Welling solved this with the <strong>reparameterization trick</strong>—factoring all stochasticity out into a parameter-free auxiliary noise draw <math><mi>ϵ</mi></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>ϵ</mi><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo>
+            <mo>,</mo>
+            <mspace width="2em"></mspace>
+            <mi>z</mi>
+            <mo>=</mo>
+            <msub><mi>μ</mi><mi>ϕ</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo>
+            <mo>+</mo>
+            <msub><mi>σ</mi><mi>ϕ</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>⊙</mo><mi>ϵ</mi>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          For any fixed Monte Carlo draw <math><mi>ϵ</mi></math>, <math><mi>z</mi></math> is now an ordinary deterministic, differentiable affine function of <math><msub><mi>μ</mi><mi>ϕ</mi></msub></math> and <math><msub><mi>σ</mi><mi>ϕ</mi></msub></math> (<math><mrow><mo>∂</mo><mi>z</mi><mo>/</mo><mo>∂</mo><mi>μ</mi><mo>=</mo><mi>I</mi></mrow></math> and <math><mrow><mo>∂</mo><mi>z</mi><mo>/</mo><mo>∂</mo><mi>σ</mi><mo>=</mo><mo>diag</mo><mo>(</mo><mi>ϵ</mi><mo>)</mo></mrow></math>), letting standard backpropagation train the entire encoder-decoder pair end-to-end. Today, perceptual VAEs remain a cornerstone of modern image and video generation: Stable Diffusion and its successors run denoising diffusion (§7.2) not on raw pixels, but inside the compressed <math><mrow><mn>8</mn><mo>×</mo></mrow></math>-downsampled latent space of a trained VAE!
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="gans">9.3 Generative Adversarial Networks (GANs)</h2>
+        <p>
+          A persistent frustration with pixel-space autoencoders and VAEs is that Gaussian likelihood losses (<math><msup><mrow><mo>∥</mo><mi>x</mi><mo>−</mo><mover><mi>x</mi><mo>^</mo></mover><mo>∥</mo></mrow><mn>2</mn></msup></math>) hedge under uncertainty by outputting blurry averages (§6.1). Worse, crafting an analytical formula that distinguishes crisp natural textures from subtle artifacts is practically impossible. <strong>Generative Adversarial Networks (GANs)</strong>, introduced by Goodfellow et al. (2014), sidestep explicit density formulas entirely by turning density estimation into a two-player competitive game between two neural networks:
+        </p>
+        <ul>
+          <li>A <strong>generator</strong> <math><mrow><mi>G</mi><mo>(</mo><mi>z</mi><mo>;</mo><msub><mi>w</mi><mi>G</mi></msub><mo>)</mo><mo>:</mo><msup><mi>ℝ</mi><mi>d</mi></msup><mo>→</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> takes a random noise vector <math><mrow><mi>z</mi><mo>∼</mo><msub><mi>p</mi><mi>z</mi></msub></mrow></math> (such as <math><mrow><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math>) and synthesizes a candidate structured signal <math><mrow><mover><mi>x</mi><mo>^</mo></mover><mo>=</mo><mi>G</mi><mo>(</mo><mi>z</mi><mo>)</mo></mrow></math>, implicitly defining a push-forward distribution <math><msub><mi>p</mi><mi>G</mi></msub></math>.</li>
+          <li>A <strong>discriminator</strong> <math><mrow><mi>D</mi><mo>(</mo><mi>x</mi><mo>;</mo><msub><mi>w</mi><mi>D</mi></msub><mo>)</mo><mo>:</mo><msup><mi>ℝ</mi><mi>D</mi></msup><mo>→</mo><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow></math> inspects an input sample <math><mi>x</mi></math> and predicts the probability that <math><mi>x</mi></math> came from the true training distribution <math><msub><mi>p</mi><mtext>data</mtext></msub></math> rather than from <math><mi>G</mi></math>.</li>
+        </ul>
+        <p>
+          Training pits the two networks against each other in a zero-sum minimax objective based on standard binary cross-entropy (§3.1): <math><mi>D</mi></math> maximizes its classification accuracy on real vs. fake samples, while <math><mi>G</mi></math> adjusts its weights to maximize <math><mi>D</mi></math>'s classification error:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <munder><mo>min</mo><mi>G</mi></munder>
+            <mspace width="0.25em"></mspace>
+            <munder><mo>max</mo><mi>D</mi></munder>
+            <mspace width="0.35em"></mspace>
+            <mi>V</mi><mo>(</mo><mi>D</mi><mo>,</mo><mi>G</mi><mo>)</mo>
+            <mo>=</mo>
+            <msub><mi>𝔼</mi><mrow><mi>x</mi><mo>∼</mo><msub><mi>p</mi><mtext>data</mtext></msub></mrow></msub>
+            <mo>[</mo><mi>log</mi><mi>D</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>]</mo>
+            <mo>+</mo>
+            <msub><mi>𝔼</mi><mrow><mi>z</mi><mo>∼</mo><msub><mi>p</mi><mi>z</mi></msub></mrow></msub>
+            <mo>[</mo><mi>log</mi><mo>(</mo><mn>1</mn><mo>−</mo><mi>D</mi><mo>(</mo><mi>G</mi><mo>(</mo><mi>z</mi><mo>)</mo><mo>)</mo><mo>)</mo><mo>]</mo>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Why does this game recover the true data distribution without ever evaluating a likelihood <math><mrow><msub><mi>p</mi><mi>G</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math>? Hold the generator <math><mi>G</mi></math> fixed and maximize <math><mrow><mi>V</mi><mo>(</mo><mi>D</mi><mo>,</mo><mi>G</mi><mo>)</mo><mo>=</mo><mo>∫</mo><mo>[</mo><msub><mi>p</mi><mtext>data</mtext></msub><mo>(</mo><mi>x</mi><mo>)</mo><mi>log</mi><mi>D</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>+</mo><msub><mi>p</mi><mi>G</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo><mi>log</mi><mo>(</mo><mn>1</mn><mo>−</mo><mi>D</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>)</mo><mo>]</mo><mspace width="0.15em"></mspace><mi>d</mi><mi>x</mi></mrow></math> pointwise with respect to the scalar <math><mrow><mi>y</mi><mo>=</mo><mi>D</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math>. Setting the derivative <math><mrow><msub><mi>p</mi><mtext>data</mtext></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>/</mo><mi>y</mi><mo>−</mo><msub><mi>p</mi><mi>G</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>/</mo><mo>(</mo><mn>1</mn><mo>−</mo><mi>y</mi><mo>)</mo><mo>=</mo><mn>0</mn></mrow></math> yields the exact Bayes-optimal discriminator:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msup><mi>D</mi><mo>*</mo></msup><mo>(</mo><mi>x</mi><mo>)</mo>
+            <mo>=</mo>
+            <mfrac>
+              <mrow><msub><mi>p</mi><mtext>data</mtext></msub><mo>(</mo><mi>x</mi><mo>)</mo></mrow>
+              <mrow><msub><mi>p</mi><mtext>data</mtext></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>+</mo><msub><mi>p</mi><mi>G</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo></mrow>
+            </mfrac>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Substituting <math><msup><mi>D</mi><mo>*</mo></msup></math> back into <math><mrow><mi>V</mi><mo>(</mo><msup><mi>D</mi><mo>*</mo></msup><mo>,</mo><mi>G</mi><mo>)</mo></mrow></math> reduces the generator's objective to <math><mrow><mn>2</mn><mspace width="0.15em"></mspace><mtext>JSD</mtext><mo>(</mo><msub><mi>p</mi><mtext>data</mtext></msub><mo>∥</mo><msub><mi>p</mi><mi>G</mi></msub><mo>)</mo><mo>−</mo><mi>log</mi><mn>4</mn></mrow></math>, where <math><mtext>JSD</mtext></math> is the symmetric, non-negative Jensen–Shannon divergence. Its unique global minimum occurs when <math><mrow><msub><mi>p</mi><mi>G</mi></msub><mo>=</mo><msub><mi>p</mi><mtext>data</mtext></msub></mrow></math> everywhere—at which point <math><mrow><msup><mi>D</mi><mo>*</mo></msup><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mfrac><mn>1</mn><mn>2</mn></mfrac></mrow></math> identically, meaning the generator's samples are indistinguishable from real data and the discriminator can do no better than a coin flip.
+        </p>
+        <p>
+          Even more illuminating is <em>how</em> <math><mi>G</mi></math> learns mechanistically during training. Note that <math><mi>G</mi></math> never sees a single real training image directly! Instead, when we backpropagate the generator loss (in practice minimizing the non-saturating proxy <math><mrow><mo>−</mo><mi>log</mi><mi>D</mi><mo>(</mo><mi>G</mi><mo>(</mo><mi>z</mi><mo>)</mo><mo>)</mo></mrow></math>), the chain rule passes the gradient <strong>backward through the discriminator's layers into the generated image <math><mrow><mover><mi>x</mi><mo>^</mo></mover><mo>=</mo><mi>G</mi><mo>(</mo><mi>z</mi><mo>)</mo></mrow></math></strong>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mo>∇</mo><msub><mi>w</mi><mi>G</mi></msub></msub>
+            <mo>(</mo><mo>−</mo><mi>log</mi><mi>D</mi><mo>(</mo><mi>G</mi><mo>(</mo><mi>z</mi><mo>)</mo><mo>)</mo><mo>)</mo>
+            <mo>=</mo>
+            <mo>−</mo>
+            <mfrac><mn>1</mn><mrow><mi>D</mi><mo>(</mo><mover><mi>x</mi><mo>^</mo></mover><mo>)</mo></mrow></mfrac>
+            <mspace width="0.2em"></mspace>
+            <msubsup><mi>J</mi><mrow><mi>G</mi><mo>∣</mo><msub><mi>w</mi><mi>G</mi></msub></mrow><mo>⊤</mo></msubsup>
+            <mspace width="0.15em"></mspace>
+            <munder>
+              <munder>
+                <mrow><msub><mo>∇</mo><mover><mi>x</mi><mo>^</mo></mover></msub><mi>D</mi><mo>(</mo><mover><mi>x</mi><mo>^</mo></mover><mo>)</mo></mrow>
+                <mo>⏟</mo>
+              </munder>
+              <mtext>Exact pixel cues betraying the fake!</mtext>
+            </munder>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          If blurry eyelashes, asymmetric pupils, or checkerboard deconvolution artifacts let <math><mi>D</mi></math> spot fakes, the vector field <math><mrow><msub><mo>∇</mo><mover><mi>x</mi><mo>^</mo></mover></msub><mi>D</mi><mo>(</mo><mover><mi>x</mi><mo>^</mo></mover><mo>)</mo></mrow></math> points directly toward sharpening those exact pixels. That learned perceptual critique enabled GANs to produce razor-sharp single-pass images years before diffusion matured. However, finding a saddle point <math><mrow><msub><mo>min</mo><mi>G</mi></msub><msub><mo>max</mo><mi>D</mi></msub></mrow></math> via simultaneous gradient descent-ascent in non-convex weight space is notoriously fragile: trajectories can orbit without converging, an overly strong <math><mi>D</mi></math> starves <math><mi>G</mi></math> of gradients when low-dimensional manifolds fail to overlap, and <math><mi>G</mi></math> frequently suffers <strong>mode collapse</strong>—memorizing a handful of convincing prototypes that fool <math><mi>D</mi></math> while ignoring whole regions of the true distribution. Stationary single-player denoising objectives in <strong>diffusion models</strong> (§7.2) ultimately displaced standalone GANs for open-ended image synthesis, though adversarial discriminators remain prized auxiliary "sharpness critics" inside VAE tokenizers and fast diffusion distillation.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="gnns">9.4 Graph Neural Networks (GNNs)</h2>
+        <p>
+          Convolutional networks (§4.2, §5.2) rely on signals sitting on a regular Cartesian lattice—1D audio frames or 2D pixel grids—where every interior point has an ordered, fixed-size neighborhood (top-left, top, top-right, …). Yet across science and engineering, critical data is inherently relational and irregular: <strong>molecules and proteins</strong> (atoms of varying valence linked by chemical bonds), <strong>3D triangle meshes</strong> in computer graphics and aerodynamics, <strong>transportation and power networks</strong>, and <strong>social or citation graphs</strong>.
+        </p>
+        <p>
+          Formally, such a signal lives on a graph <math><mrow><mi>𝒢</mi><mo>=</mo><mo>(</mo><mi>𝒱</mi><mo>,</mo><mi>ℰ</mi><mo>)</mo></mrow></math> carrying a feature vector <math><mrow><msubsup><mi>h</mi><mi>v</mi><mrow><mo>(</mo><mn>0</mn><mo>)</mo></mrow></msubsup><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> at each vertex <math><mrow><mi>v</mi><mo>∈</mo><mi>𝒱</mi></mrow></math>. Why do standard architectures struggle here? First, vertex degree <math><mrow><mo>|</mo><mi>𝒩</mi><mo>(</mo><mi>v</mi><mo>)</mo><mo>|</mo></mrow></math> varies from node to node (a carbon atom bonds to up to 4 neighbors; a hub airport connects to hundreds). Second, there is <strong>no canonical ordering or geometric orientation</strong> of a vertex's neighbors: numbering the atoms of a caffeine molecule from <math><mn>1</mn></math> to <math><mn>24</mn></math> in a different order describes the exact same physical molecule!
+        </p>
+        <p>
+          <strong>Graph Neural Networks (GNNs)</strong> (Scarselli et al., 2009) generalize convolution to arbitrary topologies via <strong>message passing (neighborhood aggregation)</strong>. In layer <math><mi>d</mi></math>, each vertex <math><mi>v</mi></math> updates its representation by combining a learned linear projection of its own state with a <em>symmetric, order-invariant</em> sum or mean over its immediate 1-hop neighbors <math><mrow><mi>𝒩</mi><mo>(</mo><mi>v</mi><mo>)</mo><mo>=</mo><mo>{</mo><mi>u</mi><mo>∈</mo><mi>𝒱</mi><mo>:</mo><mo>(</mo><mi>u</mi><mo>,</mo><mi>v</mi><mo>)</mo><mo>∈</mo><mi>ℰ</mi><mo>}</mo></mrow></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msubsup><mi>h</mi><mi>v</mi><mrow><mo>(</mo><mi>d</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></msubsup>
+            <mo>=</mo>
+            <mi>σ</mi><mspace width="-0.15em"></mspace>
+            <mrow>
+              <mo>(</mo>
+              <msubsup><mi>W</mi><mtext>self</mtext><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msubsup><msubsup><mi>h</mi><mi>v</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msubsup>
+              <mo>+</mo>
+              <mfrac><mn>1</mn><mrow><mo>|</mo><mi>𝒩</mi><mo>(</mo><mi>v</mi><mo>)</mo><mo>|</mo></mrow></mfrac>
+              <munder>
+                <mo>∑</mo>
+                <mrow><mi>u</mi><mo>∈</mo><mi>𝒩</mi><mo>(</mo><mi>v</mi><mo>)</mo></mrow>
+              </munder>
+              <msubsup><mi>W</mi><mtext>neigh</mtext><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msubsup><msubsup><mi>h</mi><mi>u</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msubsup>
+              <mo>+</mo>
+              <msup><mi>b</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup>
+              <mo>)</mo>
+            </mrow>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Compare this side by side with a 2D <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> convolution and unmasked Transformer self-attention:
+        </p>
+        <ul>
+          <li><strong>Isotropy vs. Grid Anisotropy:</strong> A <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> image convolution applies <em>nine distinct weight matrices</em> to its nine fixed spatial offsets—so it can immediately tell "neighbor above" from "neighbor to the right" (edge orientation). Because a pure graph carries connectivity without spatial coordinates, all neighbors <math><mrow><mi>u</mi><mo>∈</mo><mi>𝒩</mi><mo>(</mo><mi>v</mi><mo>)</mo></mrow></math> must share the single isotropic weight matrix <math><msub><mi>W</mi><mtext>neigh</mtext></msub></math> (unless explicit bond/edge features modulate the messages).</li>
+          <li><strong>Permutation Equivariance:</strong> Stack all <math><mrow><mo>|</mo><mi>𝒱</mi><mo>|</mo></mrow></math> node vectors into a matrix <math><mrow><msup><mi>H</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><mo>|</mo><mi>𝒱</mi><mo>|</mo><mo>×</mo><mi>C</mi></mrow></msup></mrow></math> with degree-normalized adjacency <math><mover><mi>A</mi><mo>~</mo></mover></math>, so the layer reads <math><mrow><msup><mi>H</mi><mrow><mo>(</mo><mi>d</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>=</mo><mi>σ</mi><mo>(</mo><msup><mi>H</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><msubsup><mi>W</mi><mtext>self</mtext><mo>⊤</mo></msubsup><mo>+</mo><mover><mi>A</mi><mo>~</mo></mover><msup><mi>H</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><msubsup><mi>W</mi><mtext>neigh</mtext><mo>⊤</mo></msubsup><mo>)</mo></mrow></math>. Relabeling the vertices with any permutation matrix <math><mi>P</mi></math> transforms <math><mrow><mi>H</mi><mo>↦</mo><mi>P</mi><mi>H</mi></mrow></math> and <math><mrow><mover><mi>A</mi><mo>~</mo></mover><mo>↦</mo><mi>P</mi><mover><mi>A</mi><mo>~</mo></mover><msup><mi>P</mi><mo>⊤</mo></msup></mrow></math>; since <math><mrow><mo>(</mo><mi>P</mi><mover><mi>A</mi><mo>~</mo></mover><msup><mi>P</mi><mo>⊤</mo></msup><mo>)</mo><mo>(</mo><mi>P</mi><mi>H</mi><mo>)</mo><mo>=</mo><mi>P</mi><mo>(</mo><mover><mi>A</mi><mo>~</mo></mover><mi>H</mi><mo>)</mo></mrow></math>, the output permutes identically! Pooling across all nodes at the end (<math><mrow><msub><mo>∑</mo><mrow><mi>v</mi><mo>∈</mo><mi>𝒱</mi></mrow></msub><msubsup><mi>h</mi><mi>v</mi><mrow><mo>(</mo><mi>D</mi><mo>)</mo></mrow></msubsup></mrow></math>) yields a strictly <strong>permutation-invariant</strong> graph-level prediction. (Notice too that unmasked self-attention §4.8 is mathematically a GNN running on the <em>complete graph</em> where query-key dot products synthesize soft edge weights dynamically!)</li>
+          <li><strong><math><mi>k</mi></math>-Hop Receptive Fields &amp; Over-Smoothing:</strong> After <math><mi>d</mi></math> message-passing layers, <math><msubsup><mi>h</mi><mi>v</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msubsup></math> aggregates information from every vertex within shortest-path distance <math><mi>d</mi></math> (its <math><mi>d</mi></math>-hop ball). However, repeatedly averaging across neighbors acts like discrete heat diffusion on the graph: on small-world or densely connected graphs, stacking too many plain GNN layers (<math><mrow><mi>d</mi><mo>≳</mo><mn>8</mn></mrow></math>) washes out local differences until every node in a connected component converges toward the same stationary average—a pathology called <strong>over-smoothing</strong>. Experiment with both multi-hop propagation and over-smoothing directly in the sandbox below!</li>
+        </ul>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 2: GRAPH NEURAL NETWORK MESSAGE PASSING -->
+        <section class="sandbox" id="gnn-lab" aria-label="Interactive Graph Neural Network Message-Passing and Over-Smoothing Sandbox">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: GNN Message Passing &amp; Over-Smoothing</h3>
+            <span class="sandbox__hint">Click any vertex on the graph to inject a signal; step layers <math><mrow><mi>d</mi><mo>=</mo><mn>0</mn><mo>…</mo><mn>16</mn></mrow></math></span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Graph topology and propagation presets">
+            <button type="button" class="preset-btn" data-gnn-graph="barbell" aria-pressed="true">Topology: Community Barbell</button>
+            <button type="button" class="preset-btn" data-gnn-graph="molecule" aria-pressed="false">Topology: Molecular Ring</button>
+            <button type="button" class="preset-btn" data-gnn-graph="mesh" aria-pressed="false">Topology: Triangle Mesh</button>
+            <button type="button" class="preset-btn" id="btn-gnn-signal" aria-pressed="false">Signal: Single Impulse</button>
+            <button type="button" class="preset-btn" id="btn-gnn-step">+1 Layer</button>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Message-passing operator rule" style="margin-block-top: -0.35rem;">
+            <button type="button" class="preset-btn" data-gnn-op="mean" aria-pressed="true">Rule: Plain Mean Aggregation</button>
+            <button type="button" class="preset-btn" data-gnn-op="sym" aria-pressed="false">Rule: Symmetric GCN (D⁻¹/²AD⁻¹/²)</button>
+            <button type="button" class="preset-btn" data-gnn-op="res" aria-pressed="false">Rule: Initial Residual Skip (Anti-Smoothing)</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="gnn-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Selected Vertex</span>
+              <span class="metric-box__value" id="met-gnn-node">v₀ (deg = 3)</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Active k-Hop Reach</span>
+              <span class="metric-box__value" id="met-gnn-reach">4 / 10 vertices</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Feature Spread (StdDev σ)</span>
+              <span class="metric-box__value" id="met-gnn-std">0.300</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Representation Regime</span>
+              <span class="metric-box__value" id="met-gnn-regime" style="font-size: 0.82rem;">1-Hop Local Context</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Message-Passing Depth (<math><mi>d</mi></math> layers = <math><mi>d</mi></math>-hop receptive field)</span>
+                <span class="control-group__val" id="val-gnn-depth">d = 1 layer</span>
+              </span>
+              <input type="range" id="ctrl-gnn-depth" min="0" max="16" step="1" value="1">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="self-supervised">9.5 Self-Supervised Learning (SSL)</h2>
+        <p>
+          Scaling laws (§3.7) revealed an insatiable appetite: billion-parameter models only reach their potential when trained on billions of images or trillions of tokens—scales where human-curated labels are economically impossible. <strong>Self-supervised learning (SSL)</strong> (Balestriero et al., 2023) bridges that gap by fabricating supervisory targets directly from raw unlabeled signals. The core design principle is to invent a <strong>pretext task</strong> that needs zero human annotation yet forces the network's internal representations to capture the high-level semantic and structural regularities required by real downstream tasks (which can then be solved via lightweight fine-tuning, linear probing, or prompting).
+        </p>
+        <p>
+          Three complementary SSL families dominate modern deep learning:
+        </p>
+
+        <div class="model-grid">
+          <div class="model-card">
+            <span class="model-card__tag">1 · Autoregressive Next-Token</span>
+            <h3>Causal Prediction (GPT)</h3>
+            <p style="margin-block-end: 0;">
+              Predict <math><msub><mi>x</mi><mi>t</mi></msub></math> from <math><msub><mi>x</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub></math> across unlabeled web text (Radford et al., 2019; §5.3, §7.1). Compressing every plausible continuation forces internal activations to track syntax, coreference, world facts, and multi-step reasoning.
+            </p>
+          </div>
+          <div class="model-card">
+            <span class="model-card__tag">2 · Masked Signal Recovery</span>
+            <h3>Cloze &amp; Patch Masking (BERT, iBOT)</h3>
+            <p style="margin-block-end: 0;">
+              Hide a random subset of tokens or image patches and train a bidirectional encoder to reconstruct the missing pieces from full surrounding context (Devlin et al., 2018; Zhou et al., 2021).
+            </p>
+          </div>
+          <div class="model-card">
+            <span class="model-card__tag">3 · Joint-Embedding Invariance</span>
+            <h3>Decorrelated Views (Barlow Twins)</h3>
+            <p style="margin-block-end: 0;">
+              Map two augmented views of the same image to identical embeddings while forcing feature dimensions to remain statistically uncorrelated so representations cannot collapse (Zbontar et al., 2021).
+            </p>
+          </div>
+        </div>
+
+        <h3>Masked Signal Modeling: From BERT to Visual Tokenizers (iBOT)</h3>
+        <p>
+          Causal models like GPT only condition on the past (<math><msub><mi>x</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub></math>), which is natural for generation but suboptimal when extracting bidirectional understanding of an entire document or image. <strong>BERT</strong> (Devlin et al., 2018) introduced <strong>Masked Language Modeling (MLM)</strong>: randomly replace ~15% of tokens at indices <math><mrow><mi>ℳ</mi><mo>⊂</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>T</mi><mo>}</mo></mrow></math> with a special <code>[MASK]</code> symbol, pass the corrupted sequence through an unmasked bidirectional Transformer encoder, and minimize cross-entropy on the masked positions only:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>ℒ</mi><mtext>MLM</mtext></msub><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <mo>−</mo>
+            <munder><mo>∑</mo><mrow><mi>i</mi><mo>∈</mo><mi>ℳ</mi></mrow></munder>
+            <mi>log</mi><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><msub><mi>X</mi><mi>i</mi></msub><mo>=</mo><msub><mi>x</mi><mi>i</mi></msub><mo>∣</mo><msub><mi>x</mi><mrow><mo>∖</mo><mi>ℳ</mi></mrow></msub><mo>;</mo><mi>w</mi><mo>)</mo>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Translating BERT directly to Vision Transformers (§5.3) initially stumbled over a subtle modality gap: language tokens come from a discrete, high-level semantic vocabulary, whereas raw <math><mrow><mn>16</mn><mo>×</mo><mn>16</mn></mrow></math> pixel patches carry continuous high-frequency noise and strong local spatial redundancy (making naive pixel interpolation too local and blurry). <strong>iBOT</strong> (Zhou et al., 2021) overcame this by pairing masked patch prediction with an <strong>online visual tokenizer</strong>—an exponentially-averaged "teacher" copy of the ViT itself that converts each image patch into a soft semantic distribution, so the masked "student" ViT learns to predict high-level object part identities rather than raw pixel colors.
+        </p>
+
+        <h3>Invariance Without Collapse: Barlow Twins &amp; Redundancy Reduction</h3>
+        <p>
+          For visual recognition, we often know upfront which transformations preserve semantics: random cropping, horizontal mirroring, color jittering, and mild blur (§6.2). Suppose we generate two randomly augmented views <math><msup><mover><mi>x</mi><mo>~</mo></mover><mi>A</mi></msup></math> and <math><msup><mover><mi>x</mi><mo>~</mo></mover><mi>B</mi></msup></math> of every image in a batch of <math><mi>B</mi></math> unlabeled images and pass both through an encoder <math><msub><mi>f</mi><mi>w</mi></msub></math> to produce batch-normalized embeddings <math><mrow><msup><mi>Z</mi><mi>A</mi></msup><mo>,</mo><msup><mi>Z</mi><mi>B</mi></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>B</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math> (mean <math><mn>0</mn></math>, variance <math><mn>1</mn></math> along the batch axis).
+        </p>
+        <p>
+          If we merely minimize <math><msup><mrow><mo>∥</mo><msup><mi>Z</mi><mi>A</mi></msup><mo>−</mo><msup><mi>Z</mi><mi>B</mi></msup><mo>∥</mo></mrow><mn>2</mn></msup></math> to enforce view invariance, gradient descent immediately discovers a catastrophic shortcut—<strong>representation collapse</strong>: map every input image to the exact same constant vector <math><mrow><msub><mi>f</mi><mi>w</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>≡</mo><msub><mi>c</mi><mn>0</mn></msub></mrow></math>, achieving zero loss and zero information! While contrastive models like CLIP (§6.6) prevent collapse by pushing mismatched negative pairs apart across huge batches, <strong>Barlow Twins</strong> (Zbontar et al., 2021) eliminates negative samples entirely by enforcing neuroscientist Horace Barlow's <em>redundancy-reduction principle</em> on the <math><mrow><mi>D</mi><mo>×</mo><mi>D</mi></mrow></math> empirical cross-correlation matrix <math><mi>C</mi></math> between the two views:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>C</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi></mrow></msub>
+            <mo>=</mo>
+            <mfrac>
+              <mrow>
+                <msubsup><mo>∑</mo><mrow><mi>b</mi><mo>=</mo><mn>1</mn></mrow><mi>B</mi></msubsup>
+                <msubsup><mi>Z</mi><mrow><mi>b</mi><mo>,</mo><mi>i</mi></mrow><mi>A</mi></msubsup>
+                <msubsup><mi>Z</mi><mrow><mi>b</mi><mo>,</mo><mi>j</mi></mrow><mi>B</mi></msubsup>
+              </mrow>
+              <mrow>
+                <msqrt><mrow><msubsup><mo>∑</mo><mrow><mi>b</mi><mo>=</mo><mn>1</mn></mrow><mi>B</mi></msubsup><msup><mrow><mo>(</mo><msubsup><mi>Z</mi><mrow><mi>b</mi><mo>,</mo><mi>i</mi></mrow><mi>A</mi></msubsup><mo>)</mo></mrow><mn>2</mn></msup></mrow></msqrt>
+                <msqrt><mrow><msubsup><mo>∑</mo><mrow><mi>b</mi><mo>=</mo><mn>1</mn></mrow><mi>B</mi></msubsup><msup><mrow><mo>(</mo><msubsup><mi>Z</mi><mrow><mi>b</mi><mo>,</mo><mi>j</mi></mrow><mi>B</mi></msubsup><mo>)</mo></mrow><mn>2</mn></msup></mrow></msqrt>
+              </mrow>
+            </mfrac>
+            <mo>∈</mo><mo>[</mo><mo>−</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo>]</mo>>
+            <mo>,</mo>
+          </mrow>
+        </math>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>ℒ</mi><mtext>BT</mtext></msub>
+            <mo>=</mo>
+            <munder>
+              <munder>
+                <mrow>
+                  <munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>D</mi></munderover>
+                  <msup><mrow><mo>(</mo><mn>1</mn><mo>−</mo><msub><mi>C</mi><mrow><mi>i</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>)</mo></mrow><mn>2</mn></msup>
+                </mrow>
+                <mo>⏟</mo>
+              </munder>
+              <mtext>Invariance (diagonal → 1)</mtext>
+            </munder>
+            <mo>+</mo>
+            <mi>λ</mi>
+            <munder>
+              <munder>
+                <mrow>
+                  <munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>D</mi></munderover>
+                  <munder><mo>∑</mo><mrow><mi>j</mi><mo>≠</mo><mi>i</mi></mrow></munder>
+                  <msubsup><mi>C</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi></mrow><mn>2</mn></msubsup>
+                </mrow>
+                <mo>⏟</mo>
+              </munder>
+              <mtext>Redundancy reduction (off-diagonal → 0)</mtext>
+            </munder>
+            <mo>.</mo>
+          </mrow>
+        </math>
+
+        <figure class="figure-card" aria-label="Barlow Twins cross-correlation objective driving C toward the identity matrix">
+          <svg viewBox="0 0 680 185" role="img" aria-label="Two augmented views pass through shared encoder f_w to produce batch-normalized embeddings Z^A and Z^B whose cross-correlation matrix C is driven to the D by D identity matrix.">
+            <rect x="18" y="32" width="112" height="50" rx="7" fill="var(--bg-elevated)" stroke="var(--border-strong)"/>
+            <text x="74" y="55" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-weight="700" fill="var(--text-primary)">View Xᴬ (crop)</text>
+            <text x="74" y="71" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" fill="var(--text-secondary)">→ f_w → Zᴬ</text>
+
+            <rect x="18" y="102" width="112" height="50" rx="7" fill="var(--bg-elevated)" stroke="var(--border-strong)"/>
+            <text x="74" y="125" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-weight="700" fill="var(--text-primary)">View Xᴮ (tint)</text>
+            <text x="74" y="141" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" fill="var(--text-secondary)">→ f_w → Zᴮ</text>
+
+            <line x1="130" y1="57" x2="215" y2="85" stroke="var(--border-strong)" stroke-width="1.5"/>
+            <line x1="130" y1="127" x2="215" y2="99" stroke="var(--border-strong)" stroke-width="1.5"/>
+
+            <!-- Empirical C matrix -->
+            <text x="275" y="24" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-weight="700" fill="var(--text-primary)">Empirical C (D×D)</text>
+            <g transform="translate(225, 34)">
+              <rect width="100" height="100" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <rect x="4" y="4" width="21" height="21" fill="var(--accent)" fill-opacity="0.72"/>
+              <rect x="28" y="4" width="21" height="21" fill="var(--accent-warm)" fill-opacity="0.35"/>
+              <rect x="52" y="4" width="21" height="21" fill="var(--accent-warm)" fill-opacity="0.18"/>
+              <rect x="76" y="4" width="20" height="21" fill="var(--accent-warm)" fill-opacity="0.28"/>
+
+              <rect x="4" y="28" width="21" height="21" fill="var(--accent-warm)" fill-opacity="0.32"/>
+              <rect x="28" y="28" width="21" height="21" fill="var(--accent)" fill-opacity="0.68"/>
+              <rect x="52" y="28" width="21" height="21" fill="var(--accent-warm)" fill-opacity="0.25"/>
+              <rect x="76" y="28" width="20" height="21" fill="var(--accent-warm)" fill-opacity="0.14"/>
+
+              <rect x="4" y="52" width="21" height="21" fill="var(--accent-warm)" fill-opacity="0.18"/>
+              <rect x="28" y="52" width="21" height="21" fill="var(--accent-warm)" fill-opacity="0.27"/>
+              <rect x="52" y="52" width="21" height="21" fill="var(--accent)" fill-opacity="0.78"/>
+              <rect x="76" y="52" width="20" height="21" fill="var(--accent-warm)" fill-opacity="0.30"/>
+
+              <rect x="4" y="76" width="21" height="20" fill="var(--accent-warm)" fill-opacity="0.26"/>
+              <rect x="28" y="76" width="21" height="20" fill="var(--accent-warm)" fill-opacity="0.15"/>
+              <rect x="52" y="76" width="21" height="20" fill="var(--accent-warm)" fill-opacity="0.31"/>
+              <rect x="76" y="76" width="20" height="20" fill="var(--accent)" fill-opacity="0.74"/>
+            </g>
+            <text x="275" y="154" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" fill="var(--text-secondary)">Correlated channels</text>
+
+            <!-- Arrow -->
+            <text x="388" y="88" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-weight="700" fill="var(--accent)">Minimize ℒ_BT</text>
+            <text x="388" y="106" text-anchor="middle" font-family="var(--font-mono)" font-size="16" fill="var(--accent)">───────▶</text>
+
+            <!-- Target Identity Matrix -->
+            <text x="515" y="24" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-weight="700" fill="var(--text-primary)">Target Identity I_D</text>
+            <g transform="translate(465, 34)">
+              <rect width="100" height="100" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <rect x="4" y="4" width="21" height="21" fill="var(--accent)"/>
+              <rect x="28" y="28" width="21" height="21" fill="var(--accent)"/>
+              <rect x="52" y="52" width="21" height="21" fill="var(--accent)"/>
+              <rect x="76" y="76" width="20" height="20" fill="var(--accent)"/>
+              <text x="14.5" y="18.5" text-anchor="middle" font-family="var(--font-mono)" font-size="11" font-weight="700" fill="#fff">1</text>
+              <text x="38.5" y="42.5" text-anchor="middle" font-family="var(--font-mono)" font-size="11" font-weight="700" fill="#fff">1</text>
+              <text x="62.5" y="66.5" text-anchor="middle" font-family="var(--font-mono)" font-size="11" font-weight="700" fill="#fff">1</text>
+              <text x="86" y="90" text-anchor="middle" font-family="var(--font-mono)" font-size="11" font-weight="700" fill="#fff">1</text>
+              <text x="62.5" y="18.5" text-anchor="middle" font-family="var(--font-mono)" font-size="10" fill="var(--text-muted)">0</text>
+              <text x="14.5" y="66.5" text-anchor="middle" font-family="var(--font-mono)" font-size="10" fill="var(--text-muted)">0</text>
+            </g>
+            <text x="515" y="154" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" fill="var(--accent-green)">Invariant &amp; orthogonal!</text>
+          </svg>
+          <figcaption>
+            <strong>How Barlow Twins prevents trivial collapse without negative pairs:</strong> Batch-normalizing each axis guarantees unit variance across images (ruling out <math><mrow><mi>Z</mi><mo>≡</mo><mn>0</mn></mrow></math>), driving <math><mrow><msub><mi>C</mi><mrow><mi>i</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>→</mo><mn>1</mn></mrow></math> makes every feature invariant to view distortions, and driving <math><mrow><msub><mi>C</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi></mrow></msub><mo>→</mo><mn>0</mn></mrow></math> forbids copying the same single feature across all <math><mi>D</mi></math> channels.
+          </figcaption>
+        </figure>
+
+        <!-- ============================================================ -->
+        <h2 id="checkpoints">Quick Intuition Checkpoints</h2>
+
+        <details class="qa-card">
+          <summary>1. In Mamba, the transition matrices <math><mrow><msub><mi>A</mi><mi>t</mi></msub><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math> and <math><mrow><msub><mi>B</mi><mi>t</mi></msub><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math> are computed via non-linear functions (softplus/projections) of the token <math><msub><mi>x</mi><mi>t</mi></msub></math>. Why does the <math><mrow><mi>O</mi><mo>(</mo><mi>log</mi><mi>T</mi><mo>)</mo></mrow></math> parallel scan still work, whereas <math><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>=</mo><mi>tanh</mi><mo>(</mo><mi>A</mi><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>+</mo><mi>B</mi><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math> forces <math><mrow><mi>O</mi><mo>(</mo><mi>T</mi><mo>)</mo></mrow></math> serial execution?</summary>
+          <p>
+            During training, the entire input sequence <math><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub></mrow></math> is already known at step zero! All <math><mi>T</mi></math> non-linear projections <math><mrow><mo>(</mo><msub><mi>A</mi><mi>t</mi></msub><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo><mo>,</mo><msub><mi>B</mi><mi>t</mi></msub><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math> are therefore evaluated in <math><mrow><mi>O</mi><mo>(</mo><mn>1</mn><mo>)</mo></mrow></math> parallel time upfront. What matters for the recurrence scan is exclusively whether <math><msub><mi>h</mi><mi>t</mi></msub></math> is an <em>affine</em> function of the unknown previous state <math><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></math>—wrapping <math><msub><mi>h</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></math> inside <math><mi>tanh</mi></math> destroys finite closed-form composition <math><mrow><mo>(</mo><msub><mi>A</mi><mn>2</mn></msub><mo>,</mo><msub><mi>b</mi><mn>2</mn></msub><mo>)</mo><mo>∙</mo><mo>(</mo><msub><mi>A</mi><mn>1</mn></msub><mo>,</mo><msub><mi>b</mi><mn>1</mn></msub><mo>)</mo></mrow></math>.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>2. What happens to a Variational Autoencoder if you scale the KL-divergence penalty by <math><mrow><mi>β</mi><mo>=</mo><mn>0</mn></mrow></math> versus <math><mrow><mi>β</mi><mo>≫</mo><mn>1</mn></mrow></math>?</summary>
+          <p>
+            At <math><mrow><mi>β</mi><mo>=</mo><mn>0</mn></mrow></math>, the encoder shrinks <math><mrow><mi>σ</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>→</mo><mn>0</mn></mrow></math> to eliminate sampling noise and scatters <math><mrow><mi>μ</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math> arbitrarily—reverting to a deterministic autoencoder full of uncalibrated dead zones. At <math><mrow><mi>β</mi><mo>≫</mo><mn>1</mn></mrow></math>, the KL term dominates and forces <math><mrow><msub><mi>q</mi><mi>ϕ</mi></msub><mo>(</mo><mi>z</mi><mo>∣</mo><mi>x</mi><mo>)</mo><mo>≡</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math> regardless of <math><mi>x</mi></math> ("posterior collapse"): <math><mi>z</mi></math> carries zero mutual information about the input, and the decoder outputs the single blurry dataset mean for every sample.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>3. ResNets improve steadily from 18 to 152 layers, yet plain Graph Neural Networks often peak at 2–4 layers and degrade sharply by 16 layers even with clean gradients. Why?</summary>
+          <p>
+            A <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> pixel grid has high diameter (hundreds of hops across an image) and anisotropic filters that extract edges and differences. Many real-world graphs have tiny diameter ("six degrees of separation"), and isotropic neighborhood averaging acts as repeated low-pass Laplacian smoothing—exponentially erasing node-specific differences until every vertex in a connected component carries nearly the same vector (<strong>over-smoothing</strong>). Adding initial/layer residual skip connections (try the third rule button in the GNN lab above!) anchors each vertex to local features even at high depth.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>4. Suppose an encoder maps every image <math><mi>x</mi></math> to a single scalar feature <math><mrow><mi>s</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math> (say overall brightness) and copies that identical scalar into all <math><mi>D</mi></math> channels: <math><mrow><mi>z</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mo>(</mo><mi>s</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>,</mo><mo>…</mo><mo>,</mo><mi>s</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>)</mo></mrow></math>. Does batch normalization catch this collapse—and how does Barlow Twins stop it?</summary>
+          <p>
+            Per-channel batch normalization alone does <em>not</em> catch dimensional collapse to a 1D subspace, because each individual channel still has mean <math><mn>0</mn></math> and variance <math><mn>1</mn></math> across the batch! However, copying <math><mrow><mi>s</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math> across all <math><mi>D</mi></math> channels makes every off-diagonal entry of the cross-correlation matrix equal to <math><mrow><msub><mi>C</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi></mrow></msub><mo>=</mo><mn>1</mn></mrow></math>, incurring a massive <math><mrow><mi>λ</mi><mi>D</mi><mo>(</mo><mi>D</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></math> redundancy penalty in <math><msub><mi>ℒ</mi><mtext>BT</mtext></msub></math> that immediately forces channels to diversify onto orthogonal semantic axes.
+          </p>
+        </details>
+
+        <!-- ============================================================ -->
+        <h2 id="bibliography">9.6 Complete Searchable Landmark Bibliography</h2>
+        <p>
+          Below is the complete set of <strong>78 landmark papers, surveys, and open-source repositories</strong> cited across François Fleuret's <em>The Little Book of Deep Learning</em> (v1.3, pp. 167–178)—spanning 1980 (Fukushima's Neocognitron) through 2024 (1.58-bit LLMs and Evolutionary Model Merging). Filter by thematic era, toggle chronological sorting to trace the 44-year arc of the field, or click any chapter badge to jump back to where the idea operates in context.
+        </p>
+
+        <div class="bib-controls" role="search" aria-label="Filter and sort landmark papers">
+          <input
+            type="search"
+            id="bib-search"
+            class="bib-search"
+            placeholder="Search 78 papers by author, model, title, or year (e.g., ResNet, LoRA, Mamba, CLIP, 2017)…"
+            aria-label="Search bibliography"
+          >
+          <button type="button" class="preset-btn" id="bib-sort-btn" aria-pressed="false">Sort: Chronological ↑</button>
+        </div>
+
+        <div class="sandbox__presets" role="group" aria-label="Filter bibliography by topic">
+          <button type="button" class="preset-btn" data-bib-cat="all" aria-pressed="true">All Papers (78)</button>
+          <button type="button" class="preset-btn" data-bib-cat="foundations" aria-pressed="false">Foundations &amp; Training</button>
+          <button type="button" class="preset-btn" data-bib-cat="vision" aria-pressed="false">Convnets &amp; Vision</button>
+          <button type="button" class="preset-btn" data-bib-cat="transformers" aria-pressed="false">Attention &amp; LLMs</button>
+          <button type="button" class="preset-btn" data-bib-cat="generative" aria-pressed="false">Generative &amp; Diffusion</button>
+          <button type="button" class="preset-btn" data-bib-cat="schism" aria-pressed="false">Compute Schism</button>
+          <button type="button" class="preset-btn" data-bib-cat="missing" aria-pressed="false">Missing Bits</button>
+        </div>
+
+        <p id="bib-count" style="font-family: var(--font-sans); font-size: 0.82rem; color: var(--text-muted); margin-block: 0.2rem 0.9rem;">
+          Showing all 78 cited works (sorted A–Z by first author, matching Fleuret pp. 167–178)
+        </p>
+
+        <div class="bib-list" id="bib-list">
+          <div class="bib-item" data-cat="schism" data-year="2024" data-author="Akiba">
+            <div class="bib-item__title">Evolutionary Optimization of Model Merging Recipes</div>
+            <div class="bib-item__meta">T. Akiba, M. Shing, Y. Tang, et al. · <em>CoRR abs/2403.13187</em> (2024) · Fleuret p. 160 · <a href="https://arxiv.org/abs/2403.13187" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Model Merging</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2016" data-author="Ba">
+            <div class="bib-item__title">Layer Normalization</div>
+            <div class="bib-item__meta">J. L. Ba, J. R. Kiros, and G. E. Hinton · <em>CoRR abs/1607.06450</em> (2016) · Fleuret p. 85 · <a href="https://arxiv.org/abs/1607.06450" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Normalizing Layers</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="missing" data-year="2023" data-author="Balestriero">
+            <div class="bib-item__title">A Cookbook of Self-Supervised Learning</div>
+            <div class="bib-item__meta">R. Balestriero, M. Ibrahim, V. Sobal, et al. · <em>CoRR abs/2304.12210</em> (2023) · Fleuret p. 165 · <a href="https://arxiv.org/abs/2304.12210" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="#self-supervised" style="text-decoration:none;">§9.5 · Self-Supervision</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2015" data-author="Baydin">
+            <div class="bib-item__title">Automatic Differentiation in Machine Learning: A Survey (Autograd)</div>
+            <div class="bib-item__meta">A. Baydin, B. Pearlmutter, A. Radul, and J. Siskind · <em>CoRR abs/1502.05767</em> (2015) · Fleuret p. 42 · <a href="https://arxiv.org/abs/1502.05767" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Backpropagation</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2018" data-author="Belkin">
+            <div class="bib-item__title">Reconciling Modern Machine Learning and the Bias-Variance Trade-Off (Double Descent)</div>
+            <div class="bib-item__meta">M. Belkin, D. Hsu, S. Ma, and S. Mandal · <em>CoRR abs/1812.11118</em> (2018) · Fleuret p. 50 · <a href="https://arxiv.org/abs/1812.11118" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Training Protocols</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2020" data-author="Beltagy">
+            <div class="bib-item__title">Longformer: The Long-Document Transformer</div>
+            <div class="bib-item__meta">I. Beltagy, M. Peters, and A. Cohan · <em>CoRR abs/2004.05150</em> (2020) · Fleuret p. 94 · <a href="https://arxiv.org/abs/2004.05150" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Sparse Attention</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2021" data-author="Bommasani">
+            <div class="bib-item__title">On the Opportunities and Risks of Foundation Models</div>
+            <div class="bib-item__meta">R. Bommasani, D. Hudson, E. Adeli, et al. · <em>CoRR abs/2108.07258</em> (2021) · Fleuret p. 143 · <a href="https://arxiv.org/abs/2108.07258" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="07-synthesis.html" style="text-decoration:none;">Ch. 7 · Foundation Models</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="missing" data-year="2016" data-author="Bradbury">
+            <div class="bib-item__title">Quasi-Recurrent Neural Networks (QRNN)</div>
+            <div class="bib-item__meta">J. Bradbury, S. Merity, C. Xiong, and R. Socher · <em>CoRR abs/1611.01576</em> (2016) · Fleuret p. 162 · <a href="https://arxiv.org/abs/1611.01576" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="#rnns-ssms" style="text-decoration:none;">§9.1 · Parallel Recurrence</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2020" data-author="Brown">
+            <div class="bib-item__title">Language Models are Few-Shot Learners (GPT-3)</div>
+            <div class="bib-item__meta">T. Brown, B. Mann, N. Ryder, et al. · <em>CoRR abs/2005.14165</em> (2020) · Fleuret pp. 54, 116, 142 · <a href="https://arxiv.org/abs/2005.14165" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5</a> <a class="calibration-pill" href="07-synthesis.html" style="text-decoration:none;">Ch. 7 · Text Generation</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2023" data-author="Bubeck">
+            <div class="bib-item__title">Sparks of Artificial General Intelligence: Early Experiments with GPT-4</div>
+            <div class="bib-item__meta">S. Bubeck, V. Chandrasekaran, R. Eldan, et al. · <em>CoRR abs/2303.12712</em> (2023) · Fleuret p. 143 · <a href="https://arxiv.org/abs/2303.12712" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="07-synthesis.html" style="text-decoration:none;">Ch. 7 · LLMs</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2016" data-author="Chen">
+            <div class="bib-item__title">Training Deep Nets with Sublinear Memory Cost (Gradient Checkpointing)</div>
+            <div class="bib-item__meta">T. Chen, B. Xu, C. Zhang, and C. Guestrin · <em>CoRR abs/1604.06174</em> (2016) · Fleuret p. 43 · <a href="https://arxiv.org/abs/1604.06174" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Resource Usage</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="missing" data-year="2014" data-author="Cho">
+            <div class="bib-item__title">Learning Phrase Representations using RNN Encoder-Decoder for Statistical Machine Translation (GRU)</div>
+            <div class="bib-item__meta">K. Cho, B. van Merrienboer, Ç. Gülçehre, et al. · <em>CoRR abs/1406.1078</em> (2014) · Fleuret p. 161 · <a href="https://arxiv.org/abs/1406.1078" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="#rnns-ssms" style="text-decoration:none;">§9.1 · Gated RNNs</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2022" data-author="Chowdhery">
+            <div class="bib-item__title">PaLM: Scaling Language Modeling with Pathways</div>
+            <div class="bib-item__meta">A. Chowdhery, S. Narang, J. Devlin, et al. · <em>CoRR abs/2204.02311</em> (2022) · Fleuret pp. 9, 54, 143 · <a href="https://arxiv.org/abs/2204.02311" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3</a> <a class="calibration-pill" href="07-synthesis.html" style="text-decoration:none;">Ch. 7</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="1989" data-author="Cybenko">
+            <div class="bib-item__title">Approximation by Superpositions of a Sigmoidal Function (Universal Approximation Theorem)</div>
+            <div class="bib-item__meta">G. Cybenko · <em>Mathematics of Control, Signals, and Systems</em>, 2(4):303–314 (1989) · Fleuret p. 102 · <a href="https://doi.org/10.1007/BF02551274" target="_blank" rel="noopener">[DOI]</a> · <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5 · MLPs</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2009" data-author="Deng">
+            <div class="bib-item__title">ImageNet: A Large-Scale Hierarchical Image Database</div>
+            <div class="bib-item__meta">J. Deng, W. Dong, R. Socher, et al. · <em>CVPR</em> (2009) · Fleuret p. 51 · <a href="https://doi.org/10.1109/CVPR.2009.5206848" target="_blank" rel="noopener">[Paper]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Pre-training</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2023" data-author="Dettmers">
+            <div class="bib-item__title">QLoRA: Efficient Finetuning of Quantized LLMs</div>
+            <div class="bib-item__meta">T. Dettmers, A. Pagnoni, A. Holtzman, and L. Zettlemoyer · <em>CoRR abs/2305.14314</em> (2023) · Fleuret p. 158 · <a href="https://arxiv.org/abs/2305.14314" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Adapters</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2018" data-author="Devlin">
+            <div class="bib-item__title">BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding</div>
+            <div class="bib-item__meta">J. Devlin, M. Chang, K. Lee, and K. Toutanova · <em>CoRR abs/1810.04805</em> (2018) · Fleuret pp. 54, 118, 165 · <a href="https://arxiv.org/abs/1810.04805" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5</a> <a class="calibration-pill" href="#self-supervised" style="text-decoration:none;">§9.5 · Masked SSL</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2020" data-author="Dosovitskiy">
+            <div class="bib-item__title">An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale (ViT)</div>
+            <div class="bib-item__meta">A. Dosovitskiy, L. Beyer, A. Kolesnikov, et al. · <em>CoRR abs/2010.11929</em> (2020) · Fleuret pp. 116, 117 · <a href="https://arxiv.org/abs/2010.11929" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5 · Vision Transformer</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="1980" data-author="Fukushima">
+            <div class="bib-item__title">Neocognitron: A Self-Organizing Neural Network Model for a Mechanism of Pattern Recognition Unaffected by Shift in Position</div>
+            <div class="bib-item__meta">K. Fukushima · <em>Biological Cybernetics</em>, 36(4):193–202 (1980) · Fleuret p. 2 · <a href="https://doi.org/10.1007/BF00344251" target="_blank" rel="noopener">[DOI]</a> · <a class="calibration-pill" href="../index.html#foreword" style="text-decoration:none;">Cover &amp; Foreword</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2015" data-author="Gal">
+            <div class="bib-item__title">Dropout as a Bayesian Approximation: Representing Model Uncertainty in Deep Learning</div>
+            <div class="bib-item__meta">Y. Gal and Z. Ghahramani · <em>CoRR abs/1506.02142</em> (2015) · Fleuret p. 80 · <a href="https://arxiv.org/abs/1506.02142" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Dropout</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2010" data-author="Glorot">
+            <div class="bib-item__title">Understanding the Difficulty of Training Deep Feedforward Neural Networks (Xavier Initialization)</div>
+            <div class="bib-item__meta">X. Glorot and Y. Bengio · <em>AISTATS</em> (2010) · Fleuret pp. 44, 64 · <a href="https://proceedings.mlr.press/v9/glorot10a.html" target="_blank" rel="noopener">[PMLR]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3</a> <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2011" data-author="Glorot">
+            <div class="bib-item__title">Deep Sparse Rectifier Neural Networks (ReLU)</div>
+            <div class="bib-item__meta">X. Glorot, A. Bordes, and Y. Bengio · <em>AISTATS</em> (2011) · Fleuret p. 73 · <a href="https://proceedings.mlr.press/v15/glorot11a.html" target="_blank" rel="noopener">[PMLR]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Activations</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2017" data-author="Gomez">
+            <div class="bib-item__title">The Reversible Residual Network: Backpropagation Without Storing Activations (RevNet)</div>
+            <div class="bib-item__meta">A. Gomez, M. Ren, R. Urtasun, and R. Grosse · <em>CoRR abs/1707.04585</em> (2017) · Fleuret p. 43 · <a href="https://arxiv.org/abs/1707.04585" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Backpropagation</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="generative" data-year="2014" data-author="Goodfellow">
+            <div class="bib-item__title">Generative Adversarial Networks (GAN)</div>
+            <div class="bib-item__meta">I. J. Goodfellow, J. Pouget-Abadie, M. Mirza, et al. · <em>CoRR abs/1406.2661</em> (2014) · Fleuret p. 163 · <a href="https://arxiv.org/abs/1406.2661" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="#gans" style="text-decoration:none;">§9.3 · GANs</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="missing" data-year="2023" data-author="Gu">
+            <div class="bib-item__title">Mamba: Linear-Time Sequence Modeling with Selective State Spaces</div>
+            <div class="bib-item__meta">A. Gu and T. Dao · <em>CoRR abs/2312.00752</em> (2023) · Fleuret p. 162 · <a href="https://arxiv.org/abs/2312.00752" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="#parallel-scan" style="text-decoration:none;">§9.1 · Selective SSMs</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="missing" data-year="2021" data-author="Gu">
+            <div class="bib-item__title">Efficiently Modeling Long Sequences with Structured State Spaces (S4)</div>
+            <div class="bib-item__meta">A. Gu, K. Goel, and C. Ré · <em>CoRR abs/2111.00396</em> (2021) · Fleuret p. 162 · <a href="https://arxiv.org/abs/2111.00396" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="#parallel-scan" style="text-decoration:none;">§9.1 · State Spaces</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2015" data-author="He">
+            <div class="bib-item__title">Deep Residual Learning for Image Recognition (ResNet)</div>
+            <div class="bib-item__meta">K. He, X. Zhang, S. Ren, and J. Sun · <em>CoRR abs/1512.03385</em> (2015) · Fleuret pp. 52, 87, 88, 106, 108 · <a href="https://arxiv.org/abs/1512.03385" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4</a> <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5 · ResNet-50</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2016" data-author="Hendrycks">
+            <div class="bib-item__title">Gaussian Error Linear Units (GELUs)</div>
+            <div class="bib-item__meta">D. Hendrycks and K. Gimpel · <em>CoRR abs/1606.08415</em> (2016) · Fleuret p. 75 · <a href="https://arxiv.org/abs/1606.08415" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Activations</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2019" data-author="Hendrycks">
+            <div class="bib-item__title">Natural Adversarial Examples (ImageNet-A)</div>
+            <div class="bib-item__meta">D. Hendrycks, K. Zhao, S. Basart, et al. · <em>CoRR abs/1907.07174</em> (2019) · Fleuret p. 135 · <a href="https://arxiv.org/abs/1907.07174" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="06-prediction.html" style="text-decoration:none;">Ch. 6 · CLIP Robustness</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="generative" data-year="2020" data-author="Ho">
+            <div class="bib-item__title">Denoising Diffusion Probabilistic Models (DDPM)</div>
+            <div class="bib-item__meta">J. Ho, A. Jain, and P. Abbeel · <em>CoRR abs/2006.11239</em> (2020) · Fleuret pp. 145, 146, 147 · <a href="https://arxiv.org/abs/2006.11239" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="07-synthesis.html" style="text-decoration:none;">Ch. 7 · Image Diffusion</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="missing" data-year="1997" data-author="Hochreiter">
+            <div class="bib-item__title">Long Short-Term Memory (LSTM)</div>
+            <div class="bib-item__meta">S. Hochreiter and J. Schmidhuber · <em>Neural Computation</em>, 9(8):1735–1780 (1997) · Fleuret p. 161 · <a href="https://doi.org/10.1162/neco.1997.9.8.1735" target="_blank" rel="noopener">[DOI]</a> · <a class="calibration-pill" href="#rnns-ssms" style="text-decoration:none;">§9.1 · Gated RNNs</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2019" data-author="Houlsby">
+            <div class="bib-item__title">Parameter-Efficient Transfer Learning for NLP (Adapters)</div>
+            <div class="bib-item__meta">N. Houlsby, A. Giurgiu, S. Jastrzebski, et al. · <em>CoRR abs/1902.00751</em> (2019) · Fleuret p. 156 · <a href="https://arxiv.org/abs/1902.00751" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Adapters</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2021" data-author="Hu">
+            <div class="bib-item__title">LoRA: Low-Rank Adaptation of Large Language Models</div>
+            <div class="bib-item__meta">E. Hu, Y. Shen, P. Wallis, et al. · <em>CoRR abs/2106.09685</em> (2021) · Fleuret p. 156 · <a href="https://arxiv.org/abs/2106.09685" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · LoRA</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2022" data-author="Ilharco">
+            <div class="bib-item__title">Editing Models with Task Arithmetic</div>
+            <div class="bib-item__meta">G. Ilharco, M. Ribeiro, M. Wortsman, et al. · <em>CoRR abs/2212.04089</em> (2022) · Fleuret p. 159 · <a href="https://arxiv.org/abs/2212.04089" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Model Merging</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2015" data-author="Ioffe">
+            <div class="bib-item__title">Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift</div>
+            <div class="bib-item__meta">S. Ioffe and C. Szegedy · <em>ICML</em> (2015) · Fleuret p. 82 · <a href="https://arxiv.org/abs/1502.03167" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Normalizing Layers</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2023" data-author="Jiang">
+            <div class="bib-item__title">Mistral 7B</div>
+            <div class="bib-item__meta">A. Jiang, A. Sablayrolles, A. Mensch, et al. · <em>CoRR abs/2310.06825</em> (2023) · Fleuret p. 160 · <a href="https://arxiv.org/abs/2310.06825" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Model Merging</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2020" data-author="Kaplan">
+            <div class="bib-item__title">Scaling Laws for Neural Language Models</div>
+            <div class="bib-item__meta">J. Kaplan, S. McCandlish, T. Henighan, et al. · <em>CoRR abs/2001.08361</em> (2020) · Fleuret pp. 52, 53 · <a href="https://arxiv.org/abs/2001.08361" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Benefits of Scale</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2020" data-author="Katharopoulos">
+            <div class="bib-item__title">Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention</div>
+            <div class="bib-item__meta">A. Katharopoulos, A. Vyas, N. Pappas, and F. Fleuret · <em>ICML</em>, pp. 5294–5303 (2020) · Fleuret p. 94 · <a href="https://arxiv.org/abs/2006.16236" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Linear Attention</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2014" data-author="Kingma">
+            <div class="bib-item__title">Adam: A Method for Stochastic Optimization</div>
+            <div class="bib-item__meta">D. Kingma and J. Ba · <em>CoRR abs/1412.6980</em> (2014) · Fleuret p. 39 · <a href="https://arxiv.org/abs/1412.6980" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Gradient Descent</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="generative" data-year="2013" data-author="Kingma">
+            <div class="bib-item__title">Auto-Encoding Variational Bayes (VAE)</div>
+            <div class="bib-item__meta">D. P. Kingma and M. Welling · <em>CoRR abs/1312.6114</em> (2013) · Fleuret p. 163 · <a href="https://arxiv.org/abs/1312.6114" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="#autoencoders-vaes" style="text-decoration:none;">§9.2 · VAEs</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2022" data-author="Kojima">
+            <div class="bib-item__title">Large Language Models are Zero-Shot Reasoners ("Let's think step by step")</div>
+            <div class="bib-item__meta">T. Kojima, S. Gu, M. Reid, et al. · <em>CoRR abs/2205.11916</em> (2022) · Fleuret p. 152 · <a href="https://arxiv.org/abs/2205.11916" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Chain of Thought</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2012" data-author="Krizhevsky">
+            <div class="bib-item__title">ImageNet Classification with Deep Convolutional Neural Networks (AlexNet)</div>
+            <div class="bib-item__meta">A. Krizhevsky, I. Sutskever, and G. Hinton · <em>NIPS</em> (2012) · Fleuret pp. 8, 104 · <a href="https://papers.nips.cc/paper/2012/hash/c399862d3b9d6b76c8436e924a68c45b-Abstract.html" target="_blank" rel="noopener">[NeurIPS]</a> · <a class="calibration-pill" href="../index.html#foreword" style="text-decoration:none;">Foreword</a> <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="1989" data-author="LeCun">
+            <div class="bib-item__title">Backpropagation Applied to Handwritten Zip Code Recognition</div>
+            <div class="bib-item__meta">Y. LeCun, B. Boser, J. S. Denker, et al. · <em>Neural Computation</em>, 1(4):541–551 (1989) · Fleuret p. 8 · <a href="https://doi.org/10.1162/neco.1989.1.4.541" target="_blank" rel="noopener">[DOI]</a> · <a class="calibration-pill" href="../index.html#foreword" style="text-decoration:none;">Foreword</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="1998" data-author="LeCun">
+            <div class="bib-item__title">Gradient-Based Learning Applied to Document Recognition (LeNet-5)</div>
+            <div class="bib-item__meta">Y. LeCun, L. Bottou, Y. Bengio, and P. Haffner · <em>Proceedings of the IEEE</em>, 86(11):2278–2324 (1998) · Fleuret pp. 104, 105 · <a href="https://doi.org/10.1109/5.726791" target="_blank" rel="noopener">[IEEE]</a> · <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5 · Convnets</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2020" data-author="Lewis">
+            <div class="bib-item__title">Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks (RAG)</div>
+            <div class="bib-item__meta">P. Lewis, E. Perez, A. Piktus, et al. · <em>CoRR abs/2005.11401</em> (2020) · Fleuret p. 152 · <a href="https://arxiv.org/abs/2005.11401" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · RAG</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2015" data-author="Liu">
+            <div class="bib-item__title">SSD: Single Shot MultiBox Detector</div>
+            <div class="bib-item__meta">W. Liu, D. Anguelov, D. Erhan, et al. · <em>CoRR abs/1512.02325</em> (2015) · Fleuret pp. 124, 126 · <a href="https://arxiv.org/abs/1512.02325" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="06-prediction.html" style="text-decoration:none;">Ch. 6 · Object Detection</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2023" data-author="Llama.cpp">
+            <div class="bib-item__title">llama.cpp: LLM Inference in C/C++</div>
+            <div class="bib-item__meta">G. Gerganov and Contributors · <em>GitHub Repository</em> (2023) · Fleuret pp. 153, 154 · <a href="https://github.com/ggerganov/llama.cpp" target="_blank" rel="noopener">[GitHub]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Quantization</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2014" data-author="Long">
+            <div class="bib-item__title">Fully Convolutional Networks for Semantic Segmentation (FCN)</div>
+            <div class="bib-item__meta">J. Long, E. Shelhamer, and T. Darrell · <em>CoRR abs/1411.4038</em> (2014) · Fleuret pp. 87, 88, 130 · <a href="https://arxiv.org/abs/1411.4038" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4</a> <a class="calibration-pill" href="06-prediction.html" style="text-decoration:none;">Ch. 6 · Segmentation</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2024" data-author="Ma">
+            <div class="bib-item__title">The Era of 1-bit LLMs: All Large Language Models are in 1.58 Bits (BitNet b1.58)</div>
+            <div class="bib-item__meta">S. Ma, H. Wang, L. Ma, et al. · <em>CoRR abs/2402.17764</em> (2024) · Fleuret p. 155 · <a href="https://arxiv.org/abs/2402.17764" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · QAT</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2013" data-author="Maas">
+            <div class="bib-item__title">Rectifier Nonlinearities Improve Neural Network Acoustic Models (Leaky ReLU)</div>
+            <div class="bib-item__meta">A. L. Maas, A. Y. Hannun, and A. Y. Ng · <em>ICML Workshop on Deep Learning for Audio, Speech and Language</em> (2013) · Fleuret p. 74 · <a href="https://ai.stanford.edu/~amaas/papers/relu_hybrid_icml2013_final.pdf" target="_blank" rel="noopener">[PDF]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Activations</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2015" data-author="Mnih">
+            <div class="bib-item__title">Human-Level Control Through Deep Reinforcement Learning (DQN)</div>
+            <div class="bib-item__meta">V. Mnih, K. Kavukcuoglu, D. Silver, et al. · <em>Nature</em>, 518(7540):529–533 (2015) · Fleuret pp. 138, 139 · <a href="https://doi.org/10.1038/nature14236" target="_blank" rel="noopener">[Nature]</a> · <a class="calibration-pill" href="06-prediction.html" style="text-decoration:none;">Ch. 6 · Deep RL</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="generative" data-year="2021" data-author="Nichol">
+            <div class="bib-item__title">GLIDE: Towards Photorealistic Image Generation and Editing with Text-Guided Diffusion Models</div>
+            <div class="bib-item__meta">A. Nichol, P. Dhariwal, A. Ramesh, et al. · <em>CoRR abs/2112.10741</em> (2021) · Fleuret p. 148 · <a href="https://arxiv.org/abs/2112.10741" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="07-synthesis.html" style="text-decoration:none;">Ch. 7 · Guided Diffusion</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2022" data-author="Ouyang">
+            <div class="bib-item__title">Training Language Models to Follow Instructions with Human Feedback (InstructGPT / RLHF)</div>
+            <div class="bib-item__meta">L. Ouyang, J. Wu, X. Jiang, et al. · <em>CoRR abs/2203.02155</em> (2022) · Fleuret p. 144 · <a href="https://arxiv.org/abs/2203.02155" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="07-synthesis.html" style="text-decoration:none;">Ch. 7 · RLHF</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2013" data-author="Pascanu">
+            <div class="bib-item__title">On the Difficulty of Training Recurrent Neural Networks (Gradient Norm Clipping)</div>
+            <div class="bib-item__meta">R. Pascanu, T. Mikolov, and Y. Bengio · <em>ICML</em> (2013) · Fleuret p. 44 · <a href="https://arxiv.org/abs/1211.5063" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3</a> <a class="calibration-pill" href="#rnns-ssms" style="text-decoration:none;">§9.1</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2021" data-author="Radford">
+            <div class="bib-item__title">Learning Transferable Visual Models From Natural Language Supervision (CLIP)</div>
+            <div class="bib-item__meta">A. Radford, J. Kim, C. Hallacy, et al. · <em>CoRR abs/2103.00020</em> (2021) · Fleuret pp. 134, 136 · <a href="https://arxiv.org/abs/2103.00020" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="06-prediction.html" style="text-decoration:none;">Ch. 6 · Text-Image</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2022" data-author="Radford">
+            <div class="bib-item__title">Robust Speech Recognition via Large-Scale Weak Supervision (Whisper)</div>
+            <div class="bib-item__meta">A. Radford, J. Kim, T. Xu, et al. · <em>CoRR abs/2212.04356</em> (2022) · Fleuret p. 132 · <a href="https://arxiv.org/abs/2212.04356" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="06-prediction.html" style="text-decoration:none;">Ch. 6 · Speech</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2018" data-author="Radford">
+            <div class="bib-item__title">Improving Language Understanding by Generative Pre-Training (GPT-1)</div>
+            <div class="bib-item__meta">A. Radford, K. Narasimhan, T. Salimans, and I. Sutskever · <em>OpenAI Technical Report</em> (2018) · Fleuret pp. 112, 115, 142 · <a href="https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf" target="_blank" rel="noopener">[PDF]</a> · <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5 · GPT</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2019" data-author="Radford">
+            <div class="bib-item__title">Language Models are Unsupervised Multitask Learners (GPT-2)</div>
+            <div class="bib-item__meta">A. Radford, J. Wu, R. Child, et al. · <em>OpenAI Technical Report</em> (2019) · Fleuret pp. 115, 165 · <a href="https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf" target="_blank" rel="noopener">[PDF]</a> · <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5</a> <a class="calibration-pill" href="#self-supervised" style="text-decoration:none;">§9.5</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2015" data-author="Ronneberger">
+            <div class="bib-item__title">U-Net: Convolutional Networks for Biomedical Image Segmentation</div>
+            <div class="bib-item__meta">O. Ronneberger, P. Fischer, and T. Brox · <em>MICCAI</em> (2015) · Fleuret pp. 87, 88, 130 · <a href="https://arxiv.org/abs/1505.04597" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Skip Connections</a> <a class="calibration-pill" href="06-prediction.html" style="text-decoration:none;">Ch. 6</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2024" data-author="Sahoo">
+            <div class="bib-item__title">A Systematic Survey of Prompt Engineering in Large Language Models: Techniques and Applications</div>
+            <div class="bib-item__meta">P. Sahoo, A. Singh, S. Saha, et al. · <em>CoRR abs/2402.07927</em> (2024) · Fleuret p. 150 · <a href="https://arxiv.org/abs/2402.07927" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Prompting</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="missing" data-year="2009" data-author="Scarselli">
+            <div class="bib-item__title">The Graph Neural Network Model (GNN)</div>
+            <div class="bib-item__meta">F. Scarselli, M. Gori, A. C. Tsoi, et al. · <em>IEEE Transactions on Neural Networks</em>, 20(1):61–80 (2009) · Fleuret p. 164 · <a href="https://doi.org/10.1109/TNN.2008.2005605" target="_blank" rel="noopener">[IEEE]</a> · <a class="calibration-pill" href="#gnns" style="text-decoration:none;">§9.4 · GNNs</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2015" data-author="Sennrich">
+            <div class="bib-item__title">Neural Machine Translation of Rare Words with Subword Units (Byte Pair Encoding / BPE)</div>
+            <div class="bib-item__meta">R. Sennrich, B. Haddow, and A. Birch · <em>CoRR abs/1508.07909</em> (2015) · Fleuret p. 34 · <a href="https://arxiv.org/abs/1508.07909" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Tokenizers</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2022" data-author="Sevilla">
+            <div class="bib-item__title">Compute Trends Across Three Eras of Machine Learning</div>
+            <div class="bib-item__meta">J. Sevilla, L. Heim, A. Ho, et al. · <em>CoRR abs/2202.05924</em> (2022) · Fleuret pp. 8, 52, 54 · <a href="https://arxiv.org/abs/2202.05924" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Scale</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2023" data-author="Sevilla">
+            <div class="bib-item__title">Parameter, Compute and Data Trends in Machine Learning</div>
+            <div class="bib-item__meta">J. Sevilla, P. Villalobos, J. F. Cerón, et al. · <em>Epoch AI Dataset</em> (2023) · Fleuret p. 55 · <a href="https://epochai.org/data/notable-ai-models" target="_blank" rel="noopener">[Epoch AI]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Training Costs</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2014" data-author="Simonyan">
+            <div class="bib-item__title">Very Deep Convolutional Networks for Large-Scale Image Recognition (VGG)</div>
+            <div class="bib-item__meta">K. Simonyan and A. Zisserman · <em>CoRR abs/1409.1556</em> (2014) · Fleuret p. 104 · <a href="https://arxiv.org/abs/1409.1556" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5 · Convnets</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2014" data-author="Srivastava">
+            <div class="bib-item__title">Dropout: A Simple Way to Prevent Neural Networks from Overfitting</div>
+            <div class="bib-item__meta">N. Srivastava, G. Hinton, A. Krizhevsky, et al. · <em>JMLR</em>, 15:1929–1958 (2014) · Fleuret p. 79 · <a href="https://jmlr.org/papers/v15/srivastava14a.html" target="_blank" rel="noopener">[JMLR]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Dropout</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2016" data-author="Telgarsky">
+            <div class="bib-item__title">Benefits of Depth in Neural Networks</div>
+            <div class="bib-item__meta">M. Telgarsky · <em>CoRR abs/1602.04485</em> (2016) · Fleuret p. 47 · <a href="https://arxiv.org/abs/1602.04485" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Value of Depth</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2023" data-author="Touvron">
+            <div class="bib-item__title">LLaMA: Open and Efficient Foundation Language Models</div>
+            <div class="bib-item__meta">H. Touvron, T. Lavril, G. Izacard, et al. · <em>CoRR abs/2302.13971</em> (2023) · Fleuret p. 154 · <a href="https://arxiv.org/abs/2302.13971" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Quantization</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="transformers" data-year="2017" data-author="Vaswani">
+            <div class="bib-item__title">Attention Is All You Need (The Transformer)</div>
+            <div class="bib-item__meta">A. Vaswani, N. Shazeer, N. Parmar, et al. · <em>CoRR abs/1706.03762</em> (2017) · Fleuret pp. 87, 90, 100, 111–113 · <a href="https://arxiv.org/abs/1706.03762" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4</a> <a class="calibration-pill" href="05-architectures.html" style="text-decoration:none;">Ch. 5 · Transformers</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2022" data-author="Wei">
+            <div class="bib-item__title">Chain-of-Thought Prompting Elicits Reasoning in Large Language Models</div>
+            <div class="bib-item__meta">J. Wei, X. Wang, D. Schuurmans, et al. · <em>CoRR abs/2201.11903</em> (2022) · Fleuret p. 152 · <a href="https://arxiv.org/abs/2201.11903" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Chain of Thought</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2023" data-author="Xu">
+            <div class="bib-item__title">ExpertPrompting: Instructing Large Language Models to be Distinguished Experts</div>
+            <div class="bib-item__meta">B. Xu, A. Yang, J. Lin, et al. · <em>CoRR abs/2305.14688</em> (2023) · Fleuret p. 150 · <a href="https://arxiv.org/abs/2305.14688" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Prompting</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2023" data-author="Yadav">
+            <div class="bib-item__title">TIES-Merging: Resolving Interference When Merging Models</div>
+            <div class="bib-item__meta">P. Yadav, D. Tam, L. Choshen, et al. · <em>CoRR abs/2306.01708</em> (2023) · Fleuret p. 160 · <a href="https://arxiv.org/abs/2306.01708" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Model Merging</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="schism" data-year="2023" data-author="Yu">
+            <div class="bib-item__title">Language Models are Super Mario: Absorbing Abilities from Homologous Models as a Free Lunch (DARE)</div>
+            <div class="bib-item__meta">L. Yu, B. Yu, H. Yu, et al. · <em>CoRR abs/2311.03099</em> (2023) · Fleuret p. 160 · <a href="https://arxiv.org/abs/2311.03099" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="08-compute-schism.html" style="text-decoration:none;">Ch. 8 · Model Merging</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="missing" data-year="2021" data-author="Zbontar">
+            <div class="bib-item__title">Barlow Twins: Self-Supervised Learning via Redundancy Reduction</div>
+            <div class="bib-item__meta">J. Zbontar, L. Jing, I. Misra, et al. · <em>CoRR abs/2103.03230</em> (2021) · Fleuret p. 165 · <a href="https://arxiv.org/abs/2103.03230" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="#self-supervised" style="text-decoration:none;">§9.5 · Barlow Twins</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2014" data-author="Zeiler">
+            <div class="bib-item__title">Visualizing and Understanding Convolutional Networks</div>
+            <div class="bib-item__meta">M. D. Zeiler and R. Fergus · <em>ECCV</em> (2014) · Fleuret p. 71 · <a href="https://arxiv.org/abs/1311.2901" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="04-model-components.html" style="text-decoration:none;">Ch. 4 · Conv Hierarchies</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="vision" data-year="2016" data-author="Zhao">
+            <div class="bib-item__title">Pyramid Scene Parsing Network (PSPNet)</div>
+            <div class="bib-item__meta">H. Zhao, J. Shi, X. Qi, et al. · <em>CoRR abs/1612.01105</em> (2016) · Fleuret pp. 130, 131 · <a href="https://arxiv.org/abs/1612.01105" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="06-prediction.html" style="text-decoration:none;">Ch. 6 · Segmentation</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="foundations" data-year="2023" data-author="Zhao">
+            <div class="bib-item__title">PyTorch FSDP: Experiences on Scaling Fully Sharded Data Parallel</div>
+            <div class="bib-item__meta">Y. Zhao, A. Gu, R. Varma, et al. · <em>VLDB / CoRR abs/2304.11277</em> (2023) · Fleuret p. 57 · <a href="https://arxiv.org/abs/2304.11277" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="03-training.html" style="text-decoration:none;">Ch. 3 · Parallel Training</a></div>
+          </div>
+
+          <div class="bib-item" data-cat="missing" data-year="2021" data-author="Zhou">
+            <div class="bib-item__title">iBOT: Image BERT Pre-Training with Online Tokenizer</div>
+            <div class="bib-item__meta">J. Zhou, C. Wei, H. Wang, et al. · <em>CoRR abs/2111.07832</em> (2021) · Fleuret p. 166 · <a href="https://arxiv.org/abs/2111.07832" target="_blank" rel="noopener">[arXiv]</a> · <a class="calibration-pill" href="#self-supervised" style="text-decoration:none;">§9.5 · Masked Vision</a></div>
+          </div>
+        </div>
+
+        <nav class="chapter-nav" aria-label="Chapter pagination">
+          <a href="08-compute-schism.html">← Chapter 8 · The Compute Schism</a>
+          <a href="../index.html">Back to Full Table of Contents →</a>
+        </nav>
+
+        <footer class="site-footer">
+          <p>
+            Adapted and expanded from "The Missing Bits" &amp; Bibliography (pp. 161–178) of <em>The Little Book of Deep Learning</em> (v1.3) by François Fleuret (<a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">official PDF</a>). Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.
+          </p>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/ch09-widgets.js" defer></script>
+</body>
+</html>

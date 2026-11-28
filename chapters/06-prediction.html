@@ -1,0 +1,1002 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ch. 6 Prediction — The Little Book of Deep Learning</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+  <div class="progress-bar" aria-hidden="true">
+    <div id="progress-fill" class="progress-bar__fill"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="../index.html">
+        <span>← Contents</span>
+        <span class="brand__badge">Part III · Ch. 6</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell page-shell--with-toc">
+    <aside class="sidebar-toc" aria-label="Chapter sections">
+      <p class="sidebar-toc__title">On this page</p>
+      <ul class="sidebar-toc__list">
+        <li><a href="#part-iii-overview">From architectures to tasks</a></li>
+        <li><a href="#image-denoising">6.1 Image denoising</a></li>
+        <li><a href="#mse-blur-math">↳ Why MSE blurs ambiguity</a></li>
+        <li><a href="#image-classification">6.2 Image classification</a></li>
+        <li><a href="#object-detection">6.3 Object detection (SSD)</a></li>
+        <li><a href="#ssd-matching">↳ Pyramids, anchors &amp; transfer</a></li>
+        <li><a href="#semantic-segmentation">6.4 Semantic segmentation</a></li>
+        <li><a href="#speech-recognition">6.5 Speech recognition (Whisper)</a></li>
+        <li><a href="#text-image-clip">6.6 Text-image (CLIP)</a></li>
+        <li><a href="#clip-lab">Interactive: CLIP N×N matrix</a></li>
+        <li><a href="#reinforcement-learning">6.7 Reinforcement learning</a></li>
+        <li><a href="#dqn-atari">↳ DQN, replay &amp; target freeze</a></li>
+        <li><a href="#rl-lab">Interactive: Bellman Q-learning</a></li>
+        <li><a href="#checkpoints">Intuition checkpoints</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <article class="prose">
+        <div class="chapter-kicker">Part III: Applications · Chapter 6 (Fleuret pp. 119–140)</div>
+        <h1>Prediction</h1>
+        <p class="chapter-Lead">
+          With our foundational training machinery (Part I) and architectural building blocks—convolutions, skip connections, normalizers, and attention transformers (Part II)—in place, Part III turns to real-world domains. A first broad family of applications—spanning face recognition, sentiment analysis, object detection, speech recognition, and sequential control—requires <strong>predicting an unknown quantity from an available input signal</strong>.
+        </p>
+
+        <section class="calibration-card" aria-label="Chapter adaptation summary">
+          <div class="calibration-card__header">
+            <span>Full-Depth Edition · Chapter 6</span>
+            <span class="calibration-pill">Full Book Scope + Geometric Intuition</span>
+          </div>
+          <div class="calibration-card__grid">
+            <div>
+              <strong>Complete Book Coverage:</strong> Denoising autoencoders &amp; synthetic corruption, ResNet/ViT classification &amp; data augmentation, Single Shot Detector (SSD), FCN/U-Net &amp; PSPNet segmentation, Whisper speech-to-text, CLIP contrastive zero-shot vision, and MDPs &amp; Atari DQN.
+            </div>
+            <div>
+              <strong>Widened Explanations:</strong> Exact orthogonal proof of <math><mrow><msup><mi>f</mi><mo>∗</mo></msup><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>=</mo><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo></mrow></math>, receptive-field geometry of classification-to-detection transfer, symmetric InfoNCE contrastive matrices, and semi-gradient bootstrapping stability in <math><mi>Q</mi></math>-learning.
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="part-iii-overview">Matching Tensor Topologies to Prediction Targets</h2>
+        <p>
+          Across Parts I and II, we treated deep networks abstractly as differentiable parameterizations <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math>. Stepping into concrete applications reveals a unifying design principle: <strong>every prediction problem is defined by the geometry of its output tensor, the invariances or equivariances connecting input to output, and the loss proxy that supplies informative gradients</strong>.
+        </p>
+        <p>
+          As we move through the seven canonical domains of this chapter, watch how the target evolves: from reconstructing a full <math><mrow><mn>3</mn><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> clean image (§6.1), to collapsing spatial dimensions into <math><mi>C</mi></math> global class logits (§6.2), to partitioning space across a multi-scale pyramid of bounding boxes (§6.3), to restoring crisp <math><mrow><mi>C</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> per-pixel masks (§6.4), to translating acoustic spectrograms into discrete BPE token streams (§6.5), to aligning vision and language on a shared hypersphere (§6.6), and finally to predicting discounted future returns for sequential actions (§6.7).
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="image-denoising">6.1 Image Denoising</h2>
+        <p>
+          One of the most direct applications of deep networks in signal processing is recovering a clean image <math><mi>X</mi></math> from a degraded observation <math><mover><mi>X</mi><mo>˜</mo></mover></math> by exploiting the massive <strong>statistical redundancy of natural images</strong>. Pixel intensities in real photographs are far from independent random variables; they concentrate near a structured, low-dimensional manifold governed by physical materials, lighting, and object semantics.
+        </p>
+        <p>
+          Two everyday examples illustrate how both high-level semantics and low-level spatial regularity constrain the missing information:
+        </p>
+        <ul>
+          <li><strong>Semantic color priors:</strong> Given a grayscale photograph of a sunflower, the luminance texture and distinctive geometry of the flower head identify the object unambiguously, allowing a model to colorize its petals bright yellow with high confidence.</li>
+          <li><strong>Spatial smoothness priors:</strong> Given a grainy, low-light photograph containing a geometric object such as a tabletop, random photon shot noise fluctuates independently from pixel to pixel, whereas the underlying surface reflectance is locally uniform. Averaging evidence across a wide spatial region likely to belong to the same surface suppresses the grain while preserving table boundaries.</li>
+        </ul>
+
+        <h3>Denoising Autoencoders and Synthetic Supervision</h3>
+        <p>
+          A model trained to map a degraded signal <math><mover><mi>X</mi><mo>˜</mo></mover></math> back to an estimate <math><mrow><mover><mi>X</mi><mo>ˆ</mo></mover><mo>=</mo><mi>f</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> of the clean original <math><mi>X</mi></math> is called a <strong>denoising autoencoder</strong>. When operating on images, its architecture is typically a convolutional network augmented with two complementary mechanisms from Chapter 4:
+        </p>
+        <ol>
+          <li><strong>Multi-resolution skip connections (§4.7):</strong> Downscaling layers widen the receptive field so the network recognizes global shapes (like tables or flowers), while lateral skip connections route high-resolution activations computed early in the network directly to late upsampling layers operating at the <em>exact same spatial resolution</em>—preserving sharp, pixel-accurate edges that would otherwise be lost in a compressed bottleneck.</li>
+          <li><strong>Attention layers (§4.8):</strong> Because convolutions propagate information only locally by half a kernel width per layer, integrating self-attention layers enables the network to reference distant patches across the frame (for instance, copying the texture or illumination of an uncorrupted window frame on the left to repair a matching frame on the right).</li>
+        </ol>
+        <p>
+          Training a denoising autoencoder requires a large dataset of paired clean and degraded samples <math><mrow><mo>(</mo><msub><mover><mi>x</mi><mo>˜</mo></mover><mi>n</mi></msub><mo>,</mo><msub><mi>x</mi><mi>n</mi></msub><mo>)</mo></mrow></math>. While degraded inputs can be captured physically under poor conditions—such as dim lighting (high sensor ISO noise) or inadequate camera focus (optical blur)—aligning physical pairs pixel-for-pixel is cumbersome. In practice, training pairs are overwhelmingly <strong>generated algorithmically</strong> from abundant clean images: converting RGB photographs to grayscale (for colorization), downsampling spatial dimensions (for super-resolution), adding synthetic sensor noise, or aggressively compressing clean images with a lossy codec such as JPEG (for artifact removal). This provides virtually limitless, perfectly aligned supervision for free.
+        </p>
+
+        <h3 id="mse-blur-math">The MSE Trap: Conditional Expectations and Blurry Averages</h3>
+        <p>
+          The standard training objective for a denoising autoencoder is the <strong>mean squared error (MSE)</strong> summed across all pixels and color channels. Yet minimizing MSE introduces a profound geometric limitation whenever the clean image <math><mi>X</mi></math> is <em>not</em> uniquely determined by the degraded input <math><mover><mi>X</mi><mo>˜</mo></mover></math>: <strong>the optimal predictor outputs the conditional expectation <math><mrow><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo></mrow></math>, which manifests visually as an unrealistic, blurry average</strong>.
+        </p>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Widening the Math: Why Minimizing MSE Forces <math><mrow><msup><mi>f</mi><mo>∗</mo></msup><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>=</mo><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo></mrow></math></p>
+          <p>
+            For any fixed degraded observation <math><mover><mi>X</mi><mo>˜</mo></mover></math>, let <math><mrow><mi>μ</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>=</mo><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo></mrow></math> denote the mean of all plausible clean images consistent with <math><mover><mi>X</mi><mo>˜</mo></mover></math>. Add and subtract <math><mrow><mi>μ</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo></mrow></math> inside the squared Euclidean norm:
+          </p>
+          <math display="block">
+            <mrow>
+              <mi>𝔼</mi><mspace width="-0.15em"></mspace><mrow><mo>[</mo><mrow><msubsup><mrow><mo>‖</mo><mi>X</mi><mo>−</mo><mi>f</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>‖</mo></mrow><mn>2</mn><mn>2</mn></msubsup><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover></mrow><mo>]</mo></mrow>
+              <mo>=</mo>
+              <munder>
+                <munder>
+                  <mrow><mi>𝔼</mi><mspace width="-0.15em"></mspace><mrow><mo>[</mo><mrow><msubsup><mrow><mo>‖</mo><mi>X</mi><mo>−</mo><mi>μ</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>‖</mo></mrow><mn>2</mn><mn>2</mn></msubsup><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover></mrow><mo>]</mo></mrow></mrow>
+                  <mo>⏟</mo>
+                </munder>
+                <mtext>irreducible posterior variance</mtext>
+              </munder>
+              <mo>+</mo>
+              <msubsup><mrow><mo>‖</mo><mi>μ</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>−</mo><mi>f</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>‖</mo></mrow><mn>2</mn><mn>2</mn></msubsup>
+            </mrow>
+          </math>
+          <p>
+            where the cross-term <math><mrow><mn>2</mn><mspace width="0.15em"></mspace><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>−</mo><mi>μ</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo><mo>⋅</mo><mo>(</mo><mi>μ</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>−</mo><mi>f</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>)</mo></mrow></math> vanishes identically because <math><mrow><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>−</mo><mi>μ</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo><mo>=</mo><mn>0</mn></mrow></math>. Thus, with unlimited capacity and data, MSE achieves its global minimum if and only if <math><mrow><msup><mi>f</mi><mo>∗</mo></msup><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>=</mo><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo></mrow></math>.
+          </p>
+          <p>
+            <strong>Geometric consequence:</strong> For sunflower petals, <math><mrow><mi>p</mi><mo>(</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo></mrow></math> is sharply unimodal around yellow, so the mean looks crisp and yellow. Now consider a grayscale sedan parked on the street: <math><mrow><mi>p</mi><mo>(</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo></mrow></math> has distinct modes at cherry red, cobalt blue, and emerald green. Committed to a single deterministic guess under quadratic penalty, <math><mrow><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo></mrow></math> averages red, blue, and green into desaturated gray-brown! Likewise, when super-resolving grass blades or hair strands whose exact sub-pixel phase could shift slightly left or right, averaging shifted sharp edges produces a smooth blur sitting in dead space <em>off</em> the natural image manifold. Escaping this regression-to-the-mean trap requires <em>sampling</em> one coherent mode rather than predicting the average—precisely the motivation for iterative denoising diffusion in Chapter 7 (§7.2).
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="image-classification">6.2 Image Classification</h2>
+        <p>
+          <strong>Image classification</strong> is the most fundamental formulation for extracting high-level semantics from visual signals: given an input image <math><mrow><mi>X</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>3</mn><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></msup></mrow></math>, predict a single label <math><mi>Y</mi></math> belonging to a finite, predefined set of classes <math><mrow><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>C</mi><mo>}</mo></mrow></math> (for instance, the <math><mrow><mi>C</mi><mo>=</mo><mn>1000</mn></mrow></math> categories of ImageNet).
+        </p>
+        <p>
+          As established in Chapter 5, two architectural families dominate this task:
+        </p>
+        <ul>
+          <li><strong>Convolutional networks</strong> such as <strong>ResNets</strong> (§5.2), which progressively trade spatial resolution <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> for channel depth through downscaling residual blocks before collapsing spatial axes via global average pooling, and</li>
+          <li><strong>Attention-based Vision Transformers (ViT)</strong> (§5.3), which slice the image into <math><mrow><mi>P</mi><mo>×</mo><mi>P</mi></mrow></math> patches, route information globally through multi-head self-attention, and read out a dedicated <code>CLS</code> token.</li>
+        </ul>
+        <p>
+          In both cases, the final readout layer emits a vector of <math><mi>C</mi></math> <strong>logits</strong> <math><mrow><mi>f</mi><mo>(</mo><mi>X</mi><mo>;</mo><mi>w</mi><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>C</mi></msup></mrow></math>, and the parameters <math><mi>w</mi></math> are optimized end-to-end by minimizing the <strong>cross-entropy loss</strong> (§3.1) against ground-truth class labels.
+        </p>
+
+        <h3>Data Augmentation as Engineered Distribution Invariance</h3>
+        <p>
+          Even million-image datasets sparsely sample the combinatorial space of camera viewpoints, focal lengths, and lighting conditions. Consequently, image classifiers almost universally improve when trained with <strong>data augmentation</strong>: transforming each training image on the fly with hand-designed random perturbations that <em>preserve its semantic class</em>—most notably random <strong>cropping</strong>, <strong>scaling</strong>, horizontal <strong>mirroring</strong>, and <strong>color changes</strong> (brightness, contrast, and hue/saturation jitter).
+        </p>
+        <p>
+          Geometrically, data augmentation is a complementary twin to architectural inductive bias. Whereas a convolutional layer builds <em>translation</em> equivariance directly into its weight-sharing structure, neither a ResNet nor a ViT inherently knows that horizontally flipping a golden retriever, zooming in by <math><mrow><mn>1.3</mn><mo>×</mo></mrow></math>, or warming the white balance leaves the label "golden retriever" unchanged (whereas flipping the digit "6" vertically might not!). By sampling fresh transformations every epoch, data augmentation fattens each isolated training point <math><msub><mi>x</mi><mi>n</mi></msub></math> into a continuous orbit <math><mrow><mo>{</mo><mi>g</mi><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>)</mo><mo>:</mo><mi>g</mi><mo>∈</mo><mi>𝒢</mi><mo>}</mo></mrow></math> of semantically equivalent views, forcing the decision boundary to remain invariant across <math><mi>𝒢</mi></math> and curbing overfitting without collecting a single additional human label.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="object-detection">6.3 Object Detection</h2>
+        <p>
+          Real-world scenes rarely contain a single centered object. A richer and substantially more demanding visual task is <strong>object detection</strong>: given an input image, predict both the <strong>semantic classes</strong> and the <strong>spatial positions</strong> of all objects of interest present in the scene.
+        </p>
+        <p>
+          Each object's position is formalized by the four scalar coordinates <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><msub><mi>y</mi><mn>1</mn></msub><mo>,</mo><msub><mi>x</mi><mn>2</mn></msub><mo>,</mo><msub><mi>y</mi><mn>2</mn></msub><mo>)</mo></mrow></math> of its axis-aligned rectangular <strong>bounding box</strong> (top-left and bottom-right corners). Unlike classification—where every training image carries a single integer target—the ground truth for each detection training image is a <em>variable-length list</em> of bounding boxes, each paired with the class label <math><mrow><mi>c</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>C</mi><mo>}</mo></mrow></math> of the object inside it.
+        </p>
+
+        <h3 id="ssd-matching">The Single Shot Detector (SSD): Multi-Scale Feature Pyramids</h3>
+        <p>
+          How can a tensor network with fixed layer shapes output a variable-length set of boxes spanning tiny background objects and giant foreground subjects? The canonical single-pass solution—exemplified by the <strong>Single Shot Detector (SSD)</strong> [Liu et al., 2015]—casts detection onto a dense, multi-scale spatial lattice.
+        </p>
+        <p>
+          An SSD convolutional backbone processes the input image <math><mi>X</mi></math> to produce a sequence of <math><mi>S</mi></math> intermediate activation tensors (feature maps):
+        </p>
+        <math display="block">
+          <mrow>
+            <msub><mi>Z</mi><mi>s</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><msub><mi>D</mi><mi>s</mi></msub><mo>×</mo><msub><mi>H</mi><mi>s</mi></msub><mo>×</mo><msub><mi>W</mi><mi>s</mi></msub></mrow></msup><mo>,</mo>
+            <mspace width="1.2em"></mspace>
+            <mi>s</mi><mo>=</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>S</mi><mo>,</mo>
+          </mrow>
+        </math>
+        <p>
+          with progressively decreasing spatial resolution <math><mrow><msub><mi>H</mi><mi>s</mi></msub><mo>×</mo><msub><mi>W</mi><mi>s</mi></msub></mrow></math>, shrinking all the way down to <math><mrow><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> at the deepest scale <math><mrow><mi>s</mi><mo>=</mo><mi>S</mi></mrow></math> (Figure 6.1). Because every tensor <math><msub><mi>Z</mi><mi>s</mi></msub></math> still spans the full spatial extent of the input image, its discrete indices <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> partition the original image into a regular <math><mrow><msub><mi>H</mi><mi>s</mi></msub><mo>×</mo><msub><mi>W</mi><mi>s</mi></msub></mrow></math> grid of squares that grows coarser as <math><mi>s</mi></math> increases.
+        </p>
+
+        <!-- SVG FIGURE 6.1: CONVOLUTIONAL OBJECT DETECTOR (SSD) -->
+        <figure class="figure-card" id="fig-ssd">
+          <svg viewBox="0 0 780 340" role="img" aria-labelledby="fig-ssd-title fig-ssd-desc">
+            <title id="fig-ssd-title">Figure 6.1: Multi-scale convolutional object detector (SSD)</title>
+            <desc id="fig-ssd-desc">Input image X with a tall person and a small house processed into decreasing-resolution 3D feature tensors Z1, Z2, ZS-1, ZS, each projecting onto an image grid where Z2 detects the small house and ZS-1 detects the tall person.</desc>
+
+            <!-- Input Image X (3D perspective slab on left) -->
+            <text x="82" y="24" text-anchor="middle" font-family="var(--font-math)" font-size="16" font-style="italic" fill="var(--text-primary)">X</text>
+            <polygon points="44,54 114,32 114,228 44,254" fill="var(--bg-elevated)" stroke="var(--text-primary)" stroke-width="1.5"/>
+            <polygon points="36,54 44,54 44,254 36,254" fill="var(--bg-surface)" stroke="var(--text-primary)" stroke-width="1.3"/>
+            <line x1="36" y1="54" x2="106" y2="32" stroke="var(--text-primary)" stroke-width="1.3"/>
+            <line x1="106" y1="32" x2="114" y2="32" stroke="var(--text-primary)" stroke-width="1.3"/>
+
+            <!-- Stick person & small house inside X -->
+            <ellipse cx="66" cy="96" rx="6" ry="15" fill="none" stroke="var(--text-primary)" stroke-width="1.8"/>
+            <line x1="66" y1="111" x2="66" y2="178" stroke="var(--text-primary)" stroke-width="1.8"/>
+            <line x1="53" y1="138" x2="79" y2="128" stroke="var(--text-primary)" stroke-width="1.8"/>
+            <line x1="66" y1="178" x2="55" y2="225" stroke="var(--text-primary)" stroke-width="1.8"/>
+            <line x1="66" y1="178" x2="77" y2="216" stroke="var(--text-primary)" stroke-width="1.8"/>
+
+            <polygon points="90,162 98,136 106,155" fill="none" stroke="var(--text-primary)" stroke-width="1.7"/>
+            <polygon points="91,161 105,155 105,192 91,198" fill="none" stroke="var(--text-primary)" stroke-width="1.7"/>
+
+            <!-- Z_1 block (fine 8x8 spatial, shallow channels) -->
+            <text x="205" y="54" text-anchor="middle" font-family="var(--font-math)" font-size="15" fill="var(--text-primary)">Z<tspan dy="4" font-size="11">1</tspan></text>
+            <rect x="165" y="76" width="54" height="108" fill="var(--bg-elevated)" stroke="var(--text-primary)" stroke-width="1.4"/>
+            <polygon points="219,76 247,62 247,168 219,184" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <polygon points="165,76 193,62 247,62 219,76" fill="var(--bg-surface)" stroke="var(--text-primary)" stroke-width="1.3"/>
+            <!-- Fine grid lines on right face of Z_1 -->
+            <line x1="226" y1="72.5" x2="226" y2="180" stroke="var(--accent)" stroke-width="0.7" opacity="0.7"/>
+            <line x1="233" y1="69" x2="233" y2="176" stroke="var(--accent)" stroke-width="0.7" opacity="0.7"/>
+            <line x1="240" y1="65.5" x2="240" y2="172" stroke="var(--accent)" stroke-width="0.7" opacity="0.7"/>
+            <line x1="219" y1="94" x2="247" y2="80" stroke="var(--accent)" stroke-width="0.7" opacity="0.7"/>
+            <line x1="219" y1="112" x2="247" y2="98" stroke="var(--accent)" stroke-width="0.7" opacity="0.7"/>
+            <line x1="219" y1="130" x2="247" y2="116" stroke="var(--accent)" stroke-width="0.7" opacity="0.7"/>
+            <line x1="219" y1="148" x2="247" y2="134" stroke="var(--accent)" stroke-width="0.7" opacity="0.7"/>
+            <line x1="219" y1="166" x2="247" y2="152" stroke="var(--accent)" stroke-width="0.7" opacity="0.7"/>
+
+            <!-- Z_2 block (medium 4x4 spatial, deeper channels) -->
+            <text x="348" y="76" text-anchor="middle" font-family="var(--font-math)" font-size="15" fill="var(--text-primary)">Z<tspan dy="4" font-size="11">2</tspan></text>
+            <rect x="296" y="98" width="76" height="68" fill="var(--bg-elevated)" stroke="var(--text-primary)" stroke-width="1.4"/>
+            <polygon points="372,98 394,86 394,154 372,166" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <polygon points="296,98 318,86 394,86 372,98" fill="var(--bg-surface)" stroke="var(--text-primary)" stroke-width="1.3"/>
+            <line x1="379" y1="94" x2="379" y2="162" stroke="var(--accent)" stroke-width="0.8" opacity="0.75"/>
+            <line x1="387" y1="90" x2="387" y2="158" stroke="var(--accent)" stroke-width="0.8" opacity="0.75"/>
+            <line x1="372" y1="115" x2="394" y2="103" stroke="var(--accent)" stroke-width="0.8" opacity="0.75"/>
+            <line x1="372" y1="132" x2="394" y2="120" stroke="var(--accent)" stroke-width="0.8" opacity="0.75"/>
+            <line x1="372" y1="149" x2="394" y2="137" stroke="var(--accent)" stroke-width="0.8" opacity="0.75"/>
+
+            <!-- Ellipsis -->
+            <text x="432" y="135" text-anchor="middle" font-family="var(--font-sans)" font-size="20" fill="var(--text-muted)">…</text>
+            <text x="432" y="272" text-anchor="middle" font-family="var(--font-sans)" font-size="20" fill="var(--text-muted)">…</text>
+
+            <!-- Z_{S-1} block (coarse 3x3 / 2x2 spatial, wide channels) -->
+            <text x="526" y="92" text-anchor="middle" font-family="var(--font-math)" font-size="15" fill="var(--text-primary)">Z<tspan dy="4" font-size="11">S−1</tspan></text>
+            <rect x="470" y="112" width="96" height="36" fill="var(--bg-elevated)" stroke="var(--text-primary)" stroke-width="1.4"/>
+            <polygon points="566,112 580,104 580,140 566,148" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <polygon points="470,112 484,104 580,104 566,112" fill="var(--bg-surface)" stroke="var(--text-primary)" stroke-width="1.3"/>
+            <line x1="573" y1="108" x2="573" y2="144" stroke="var(--accent)" stroke-width="0.9"/>
+            <line x1="566" y1="130" x2="580" y2="122" stroke="var(--accent)" stroke-width="0.9"/>
+
+            <!-- Z_S block (1x1 global spatial, deepest channels) -->
+            <text x="686" y="99" text-anchor="middle" font-family="var(--font-math)" font-size="15" fill="var(--text-primary)">Z<tspan dy="4" font-size="11">S</tspan></text>
+            <rect x="632" y="119" width="102" height="18" fill="var(--bg-elevated)" stroke="var(--text-primary)" stroke-width="1.4"/>
+            <polygon points="734,119 742,114 742,132 734,137" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <polygon points="632,119 640,114 742,114 734,119" fill="var(--bg-surface)" stroke="var(--text-primary)" stroke-width="1.3"/>
+
+            <!-- Dotted vertical links from feature volumes to spatial lattices -->
+            <line x1="205" y1="190" x2="205" y2="220" stroke="var(--text-muted)" stroke-width="1.2" stroke-dasharray="2,4"/>
+            <line x1="345" y1="172" x2="345" y2="220" stroke="var(--text-muted)" stroke-width="1.2" stroke-dasharray="2,4"/>
+            <line x1="524" y1="154" x2="524" y2="220" stroke="var(--text-muted)" stroke-width="1.2" stroke-dasharray="2,4"/>
+            <line x1="686" y1="143" x2="686" y2="220" stroke="var(--text-muted)" stroke-width="1.2" stroke-dasharray="2,4"/>
+
+            <!-- Reusable mini scene helper drawn at 4 bottom grids (92x86 each) -->
+            <!-- Grid 1 under Z_1: x=159, y=226, 8x8 lattice -->
+            <g transform="translate(159, 226)">
+              <rect width="92" height="86" fill="var(--bg-elevated)" stroke="var(--accent)" stroke-width="1.2"/>
+              <path d="M11.5,0v86 M23,0v86 M34.5,0v86 M46,0v86 M57.5,0v86 M69,0v86 M80.5,0v86 M0,10.75h92 M0,21.5h92 M0,32.25h92 M0,43h92 M0,53.75h92 M0,64.5h92 M0,75.25h92" stroke="var(--accent)" stroke-width="0.6" opacity="0.55"/>
+              <!-- Person & House -->
+              <circle cx="28" cy="19" r="7" fill="none" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="26" x2="28" y2="56" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="14" y1="38" x2="42" y2="33" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="56" x2="18" y2="79" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="56" x2="38" y2="79" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <polygon points="58,56 68,45 78,56" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+              <rect x="60" y="56" width="16" height="18" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+            </g>
+
+            <!-- Grid 2 under Z_2: x=299, y=226, 4x4 lattice -> detects SMALL HOUSE! -->
+            <g transform="translate(299, 226)">
+              <rect width="92" height="86" fill="var(--bg-elevated)" stroke="var(--accent)" stroke-width="1.2"/>
+              <path d="M23,0v86 M46,0v86 M69,0v86 M0,21.5h92 M0,43h92 M0,64.5h92" stroke="var(--accent)" stroke-width="0.8" opacity="0.65"/>
+              <circle cx="28" cy="19" r="7" fill="none" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="26" x2="28" y2="56" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="14" y1="38" x2="42" y2="33" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="56" x2="18" y2="79" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="56" x2="38" y2="79" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <polygon points="58,56 68,45 78,56" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+              <rect x="60" y="56" width="16" height="18" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+              <!-- Red predicted box around house -->
+              <rect x="55" y="42" width="26" height="35" fill="var(--accent-warm-soft)" fill-opacity="0.28" stroke="var(--accent-warm)" stroke-width="2.2"/>
+              <circle cx="68" cy="59.5" r="2.3" fill="var(--accent-warm)"/>
+            </g>
+
+            <!-- Grid 3 under Z_{S-1}: x=478, y=226, 2x2 lattice -> detects TALL PERSON! -->
+            <g transform="translate(478, 226)">
+              <rect width="92" height="86" fill="var(--bg-elevated)" stroke="var(--accent)" stroke-width="1.2"/>
+              <path d="M46,0v86 M0,43h92" stroke="var(--accent)" stroke-width="0.95" opacity="0.75"/>
+              <circle cx="28" cy="19" r="7" fill="none" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="26" x2="28" y2="56" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="14" y1="38" x2="42" y2="33" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="56" x2="18" y2="79" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="56" x2="38" y2="79" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <polygon points="58,56 68,45 78,56" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+              <rect x="60" y="56" width="16" height="18" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+              <!-- Red predicted box around tall person -->
+              <rect x="11" y="9" width="34" height="73" fill="var(--accent-warm-soft)" fill-opacity="0.28" stroke="var(--accent-warm)" stroke-width="2.2"/>
+              <circle cx="28" cy="45.5" r="2.3" fill="var(--accent-warm)"/>
+            </g>
+
+            <!-- Grid 4 under Z_S: x=640, y=226, 1x1 global lattice -->
+            <g transform="translate(640, 226)">
+              <rect width="92" height="86" fill="var(--bg-elevated)" stroke="var(--accent)" stroke-width="1.3"/>
+              <circle cx="28" cy="19" r="7" fill="none" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="26" x2="28" y2="56" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="14" y1="38" x2="42" y2="33" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="56" x2="18" y2="79" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <line x1="28" y1="56" x2="38" y2="79" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <polygon points="58,56 68,45 78,56" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+              <rect x="60" y="56" width="16" height="18" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figure 6.1 (adapted from Fleuret p. 125):</strong> A convolutional object detector maps <math><mi>X</mi></math> into a pyramid of representations <math><mrow><msub><mi>Z</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Z</mi><mi>S</mi></msub></mrow></math> of decreasing spatial resolution. At every cell <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> and scale <math><mi>s</mi></math>, a convolutional head predicts bounding-box coordinates <math><mrow><mo>(</mo><msub><mover><mi>x</mi><mo>ˆ</mo></mover><mn>1</mn></msub><mo>,</mo><msub><mover><mi>y</mi><mo>ˆ</mo></mover><mn>1</mn></msub><mo>,</mo><msub><mover><mi>x</mi><mo>ˆ</mo></mover><mn>2</mn></msub><mo>,</mo><msub><mover><mi>y</mi><mo>ˆ</mo></mover><mn>2</mn></msub><mo>)</mo></mrow></math> (red boxes) plus <math><mrow><mi>C</mi><mo>+</mo><mn>1</mn></mrow></math> class logits (including <code>"no object"</code>) for objects centered in that cell whose spatial extent fits that layer's receptive field—capturing the small house at scale <math><msub><mi>Z</mi><mn>2</mn></msub></math> and the tall pedestrian at coarser scale <math><msub><mi>Z</mi><mrow><mi>S</mi><mo>−</mo><mn>1</mn></mrow></msub></math>.
+          </figcaption>
+        </figure>
+
+        <p>
+          Recall from §4.2 (Figure 4.4) that because <math><msub><mi>Z</mi><mi>s</mi></msub></math> sits behind a stack of convolutional and downscaling layers, each <math><msub><mi>D</mi><mi>s</mi></msub></math>-dimensional feature vector <math><mrow><mo>(</mo><msub><mi>Z</mi><mi>s</mi></msub><mo>[</mo><mn>0</mn><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>]</mo><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Z</mi><mi>s</mi></msub><mo>[</mo><msub><mi>D</mi><mi>s</mi></msub><mo>−</mo><mn>1</mn><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>]</mo><mo>)</mo></mrow></math> summarizes an area of the input image—its <strong>receptive field</strong>—that is <em>centered</em> on grid square <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> and extends comfortably beyond that square's borders.
+        </p>
+        <p>
+          This geometric alignment yields a <strong>non-ambiguous matching</strong> between any ground-truth bounding box <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><msub><mi>y</mi><mn>1</mn></msub><mo>,</mo><msub><mi>x</mi><mn>2</mn></msub><mo>,</mo><msub><mi>y</mi><mn>2</mn></msub><mo>)</mo></mrow></math> and a unique pyramid index <math><mrow><mo>(</mo><mi>s</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math>:
+        </p>
+        <ul>
+          <li><strong>Scale index <math><mi>s</mi></math></strong> is determined by the box's dominant span <math><mrow><mi>max</mi><mo>(</mo><msub><mi>x</mi><mn>2</mn></msub><mo>−</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mspace width="0.15em"></mspace><msub><mi>y</mi><mn>2</mn></msub><mo>−</mo><msub><mi>y</mi><mn>1</mn></msub><mo>)</mo></mrow></math>, routing small objects (a teacup or distant cow) to early high-resolution maps where fine details survive, and large objects (a dining table or foreground car) to deep coarse maps whose receptive fields encompass the whole object.</li>
+          <li><strong>Vertical index <math><mi>h</mi></math> and horizontal index <math><mi>w</mi></math></strong> are determined respectively by the box center's vertical coordinate <math><mfrac><mrow><msub><mi>y</mi><mn>1</mn></msub><mo>+</mo><msub><mi>y</mi><mn>2</mn></msub></mrow><mn>2</mn></mfrac></math> and horizontal coordinate <math><mfrac><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>+</mo><msub><mi>x</mi><mn>2</mn></msub></mrow><mn>2</mn></mfrac></math>.</li>
+        </ul>
+
+        <h3>Prediction Heads, Aspect-Ratio Anchors, and the "No Object" Class</h3>
+        <p>
+          To read out detections, we attach <math><mi>S</mi></math> specialized convolutional layers—one on top of each feature map <math><msub><mi>Z</mi><mi>s</mi></msub></math>—computing box coordinates and class logits simultaneously at every spatial location <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math>. Because the vast majority of grid squares across all <math><mi>S</mi></math> scales do <em>not</em> contain the center of any object, <math><mi>C</mi></math> class logits are not enough: the detector adds a <math><mrow><mo>(</mo><mi>C</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></math>-th logit representing <strong>"no object"</strong> (background). Predicting a single box per cell therefore requires <math><mrow><mn>4</mn><mo>+</mo><mi>C</mi><mo>+</mo><mn>1</mn></mrow></math> output channels (<math><mn>4</mn></math> coordinate offsets plus <math><mrow><mi>C</mi><mo>+</mo><mn>1</mn></mrow></math> logits).
+        </p>
+        <p>
+          What if two objects of very different shapes—say a tall standing pedestrian holding a wide horizontal umbrella (as in SSD's classic street detections, Fleuret Figure 6.2)—share nearly the same center and scale? The SSD algorithm resolves this by predicting <strong>several bounding boxes per <math><mrow><mo>(</mo><mi>s</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> cell</strong>, each dedicated to a hard-coded range of <strong>aspect ratios</strong> (commonly called <em>default boxes</em> or <em>anchors</em>, such as <math><mrow><mn>1</mn><mo>:</mo><mn>1</mn></mrow></math>, <math><mrow><mn>1</mn><mo>:</mo><mn>2</mn></mrow></math>, <math><mrow><mn>2</mn><mo>:</mo><mn>1</mn></mrow></math>, <math><mrow><mn>1</mn><mo>:</mo><mn>3</mn></mrow></math>, <math><mrow><mn>3</mn><mo>:</mo><mn>1</mn></mrow></math>). With <math><mi>A</mi></math> aspect-ratio boxes per location, the head attached to <math><msub><mi>Z</mi><mi>s</mi></msub></math> simply emits <math><mrow><mi>A</mi><mo>(</mo><mn>4</mn><mo>+</mo><mi>C</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></math> channels.
+        </p>
+
+        <h3>Fine-Tuning Classification Backbones and Composite Loss</h3>
+        <p>
+          Annotating object detection datasets requires human labelers to draw tight rectangles around every cup, bowl, cow, car, and pedestrian in every frame—making curated detection datasets orders of magnitude smaller and costlier than image-level classification datasets. To overcome data scarcity, the standard protocol is to <strong>fine-tune a convolutional network pre-trained on a large classification dataset</strong> (such as <strong>VGG-16</strong> on ImageNet in the original SSD, or ResNets in modern detectors), discarding its final fully connected classification layers and appending the multi-scale convolutional detection heads.
+        </p>
+
+        <div class="callout callout--sharpen">
+          <p class="callout__title">Geometric Insight: Why Pure Classification Features Transfer to Coordinate Regression</p>
+          <p>
+            At first glance, it seems surprising that a network trained solely to predict a single image-wide class ID—with zero bounding-box supervision—learns internal representations ready for geometric localization. The reason lies in <strong>translation equivariance</strong>: before the final pooling layer collapses <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>, convolutional filters detect diagnostic object parts (headlights, ears, table corners) <em>at the exact <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> grid coordinates where those parts appear</em>. Moreover, relative spatial offsets within a <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> window encode sub-cell boundary positions via activation gradients across neighboring channels. Fine-tuning merely teaches lightweight convolutional heads to read out spatial coordinates that the classification backbone was already preserving!
+          </p>
+        </div>
+
+        <p>
+          During training, loss computation splits cleanly between matched and unmatched cells:
+        </p>
+        <ul>
+          <li><strong>Matched <math><mrow><mo>(</mo><mi>s</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> slots:</strong> Every ground-truth bounding box is assigned to its matching <math><mrow><mo>(</mo><mi>s</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> (and aspect-ratio slot), inducing a composite penalty that sums a <strong>cross-entropy loss</strong> on the <math><mrow><mi>C</mi><mo>+</mo><mn>1</mn></mrow></math> logits (targeting the true object class <math><mi>c</mi></math>) and a <strong>regression loss such as MSE</strong> (or smooth <math><msub><mi>L</mi><mn>1</mn></msub></math>) on the four coordinates <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><msub><mi>y</mi><mn>1</mn></msub><mo>,</mo><msub><mi>x</mi><mn>2</mn></msub><mo>,</mo><msub><mi>y</mi><mn>2</mn></msub><mo>)</mo></mrow></math>.</li>
+          <li><strong>Unmatched <math><mrow><mo>(</mo><mi>s</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> slots:</strong> Every remaining cell free of any ground-truth match incurs a <strong>cross-entropy-only penalty</strong> pushing its logits toward the <strong>"no object"</strong> class (no coordinate MSE is evaluated where no object exists).</li>
+        </ul>
+
+        <!-- ============================================================ -->
+        <h2 id="semantic-segmentation">6.4 Semantic Segmentation</h2>
+        <p>
+          Pushing spatial granularity to its limit yields <strong>semantic segmentation</strong>: predicting, <em>for every individual pixel</em> in an image, the semantic class <math><mrow><mi>c</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>C</mi><mo>}</mo></mrow></math> of the object or surface to which that pixel belongs (such as road, sidewalk, building, traffic light, tree canopy, car, or pedestrian in autonomous-driving benchmarks like Cityscapes). Conceptually, a convolutional network solves this by outputting a dense spatial tensor of shape <math><mrow><mi>C</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> carrying the <math><mi>C</mi></math> class logits at every pixel <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math>.
+        </p>
+
+        <h3>The Context-vs.-Boundary Dilemma and Two Canonical Remedies</h3>
+        <p>
+          Although a residual network without strided downsampling <em>could</em> technically maintain full <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> resolution from input to output, doing so fails semantically (and explodes memory). Just as in object detection, semantic segmentation <strong>must operate across multiple spatial scales</strong> so that any object or informative sub-part—regardless of whether it spans 12 pixels or 600 pixels—is captured somewhere inside the model within the receptive field of a single tensor position. Without wide context, a local <math><mrow><mn>9</mn><mo>×</mo><mn>9</mn></mrow></math> gray patch inside a concrete wall is indistinguishable from a gray patch on a truck door or paved roadway.
+        </p>
+        <p>
+          Standard segmentation architectures therefore <strong>downscale</strong> the signal through strided convolutional or pooling layers to rapidly expand receptive fields, and subsequently <strong>re-upscale</strong> the representation—using <strong>transposed convolutional layers</strong> (§4.2) or non-parametric upsampling such as <strong>bilinear interpolation</strong>—to emit predictions back at full <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> resolution.
+        </p>
+        <p>
+          Yet a strict hourglass pipeline that funnels <em>all</em> signal sequentially through a coarse low-resolution bottleneck (say <math><mrow><mn>7</mn><mo>×</mo><mn>7</mn></mrow></math> or <math><mrow><mn>14</mn><mo>×</mo><mn>14</mn></mrow></math>) destroys fine-grained spatial coordinates: upsampling alone cannot recover the crisp pixel silhouette of a traffic-light pole or a pedestrian's legs once sub-cell positions have been averaged away. Two architectural paradigms resolve this bottleneck:
+        </p>
+
+        <figure class="figure-card" id="fig-seg-arch">
+          <svg viewBox="0 0 760 235" role="img" aria-labelledby="fig-seg-title fig-seg-desc">
+            <title id="fig-seg-title">Serial Skip-Connection Segmentation (FCN/U-Net) vs. Parallel Multi-Scale Pyramid Pooling (PSPNet)</title>
+            <desc id="fig-seg-desc">Left diagram shows serial downscaling and upscaling bridged by horizontal skip connections at matching resolutions. Right diagram shows a convolutional backbone feeding parallel multi-scale pooling branches that upsample and concatenate before per-pixel prediction.</desc>
+
+            <!-- Panel A: Serial Downscale-Upscale + Skip Connections (FCN / U-Net) -->
+            <text x="182" y="22" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">A · Serial + Skip Connections (FCN / U-Net)</text>
+
+            <!-- Encoder bars -->
+            <rect x="34" y="46" width="18" height="140" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.3"/>
+            <rect x="78" y="68" width="22" height="96" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.3"/>
+            <rect x="126" y="92" width="28" height="48" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.3"/>
+            <!-- Bottleneck -->
+            <rect x="176" y="104" width="32" height="24" rx="3" fill="var(--bg-elevated)" stroke="var(--text-primary)" stroke-width="1.5"/>
+            <!-- Decoder bars -->
+            <rect x="230" y="92" width="28" height="48" rx="3" fill="var(--accent-green-soft)" stroke="var(--accent-green)" stroke-width="1.3"/>
+            <rect x="282" y="68" width="22" height="96" rx="3" fill="var(--accent-green-soft)" stroke="var(--accent-green)" stroke-width="1.3"/>
+            <rect x="330" y="46" width="18" height="140" rx="3" fill="var(--accent-green-soft)" stroke="var(--accent-green)" stroke-width="1.3"/>
+
+            <!-- Serial down/up arrows -->
+            <path d="M52,116 h24 M100,116 h24 M154,116 h20 M208,116 h20 M258,116 h22 M304,116 h24" stroke="var(--text-secondary)" stroke-width="1.4"/>
+
+            <!-- Skip connections in warm red (matching Fleuret Fig. 4.10) -->
+            <path d="M52,58 H328" fill="none" stroke="var(--accent-warm)" stroke-width="1.8" stroke-dasharray="4,3"/>
+            <polygon points="328,58 321,54.5 321,61.5" fill="var(--accent-warm)"/>
+            <path d="M100,78 H280" fill="none" stroke="var(--accent-warm)" stroke-width="1.8" stroke-dasharray="4,3"/>
+            <polygon points="280,78 273,74.5 273,81.5" fill="var(--accent-warm)"/>
+            <path d="M154,99 H228" fill="none" stroke="var(--accent-warm)" stroke-width="1.8" stroke-dasharray="4,3"/>
+            <polygon points="228,99 221,95.5 221,102.5" fill="var(--accent-warm)"/>
+
+            <text x="190" y="51" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" font-weight="600" fill="var(--accent-warm)">same-resolution skip connections</text>
+            <text x="192" y="208" text-anchor="middle" font-family="var(--font-sans)" font-size="11" fill="var(--text-secondary)">Downscale (context) → Upscale + fuse crisp local edges</text>
+
+            <!-- Divider -->
+            <line x1="382" y1="16" x2="382" y2="218" stroke="var(--border-subtle)" stroke-width="1.2"/>
+
+            <!-- Panel B: Parallel Multi-Scale Pyramid Pooling (PSPNet) -->
+            <text x="572" y="22" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">B · Parallel Pyramid Pooling (PSPNet)</text>
+
+            <!-- Input + Conv Backbone -->
+            <rect x="404" y="64" width="44" height="104" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.3"/>
+            <text x="426" y="113" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" font-weight="700" fill="var(--text-primary)">Conv</text>
+            <text x="426" y="126" text-anchor="middle" font-family="var(--font-sans)" font-size="9.5" fill="var(--text-secondary)">Backbone</text>
+
+            <!-- 4 parallel scale boxes -->
+            <rect x="492" y="46" width="54" height="22" rx="3" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.3"/>
+            <text x="519" y="61" text-anchor="middle" font-family="var(--font-mono)" font-size="10" fill="var(--text-primary)">1×1</text>
+
+            <rect x="492" y="82" width="54" height="26" rx="3" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.3"/>
+            <text x="519" y="99" text-anchor="middle" font-family="var(--font-mono)" font-size="10" fill="var(--text-primary)">2×2</text>
+
+            <rect x="492" y="122" width="54" height="30" rx="3" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.3"/>
+            <text x="519" y="141" text-anchor="middle" font-family="var(--font-mono)" font-size="10" fill="var(--text-primary)">3×3</text>
+
+            <rect x="492" y="166" width="54" height="34" rx="3" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.3"/>
+            <text x="519" y="187" text-anchor="middle" font-family="var(--font-mono)" font-size="10" fill="var(--text-primary)">6×6</text>
+
+            <!-- Fan-out & Upscale-Concatenate lines -->
+            <path d="M448,96 L492,57 M448,108 L492,95 M448,122 L492,137 M448,136 L492,183" fill="none" stroke="var(--text-secondary)" stroke-width="1.3"/>
+            <path d="M448,68 C515,32 560,32 612,68" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="3,3"/>
+            <path d="M546,57 L612,86 M546,95 L612,106 M546,137 L612,126 M546,183 L612,148" fill="none" stroke="var(--accent-green)" stroke-width="1.4"/>
+
+            <!-- Concatenated Multi-Scale Tensor -->
+            <rect x="612" y="56" width="46" height="120" rx="4" fill="var(--accent-green-soft)" stroke="var(--accent-green)" stroke-width="1.4"/>
+            <text x="635" y="109" text-anchor="middle" font-family="var(--font-sans)" font-size="9.5" font-weight="700" fill="var(--text-primary)">Upscale</text>
+            <text x="635" y="122" text-anchor="middle" font-family="var(--font-sans)" font-size="9.5" font-weight="700" fill="var(--text-primary)">&amp; Concat</text>
+
+            <!-- Final C x H x W Logits -->
+            <line x1="658" y1="116" x2="686" y2="116" stroke="var(--text-primary)" stroke-width="1.5"/>
+            <rect x="686" y="48" width="50" height="136" rx="4" fill="var(--bg-elevated)" stroke="var(--accent)" stroke-width="1.6"/>
+            <text x="711" y="112" text-anchor="middle" font-family="var(--font-math)" font-size="11.5" fill="var(--text-primary)">C×H×W</text>
+            <text x="711" y="127" text-anchor="middle" font-family="var(--font-sans)" font-size="9.5" fill="var(--text-secondary)">logits</text>
+
+            <text x="572" y="216" text-anchor="middle" font-family="var(--font-sans)" font-size="11" fill="var(--text-secondary)">Pool in parallel at multiple scales → Upscale &amp; concatenate</text>
+          </svg>
+          <figcaption>
+            <strong>Resolving the Context–Boundary Trade-off in Semantic Segmentation:</strong> Serial encoder–decoder architectures like <strong>FCN</strong> [Long et al., 2014] and <strong>U-Net</strong> [Ronneberger et al., 2015] (left) bridge matching spatial resolutions with skip connections. Parallel architectures like the <strong>Pyramid Scene Parsing Network (PSPNet)</strong> [Zhao et al., 2016] (right, see Fleuret Fig. 6.3) pool a backbone feature map across multiple grid scales simultaneously, upsample every branch back to fine resolution, and concatenate them channel-wise before predicting per-pixel logits.
+          </figcaption>
+        </figure>
+
+        <ol>
+          <li><strong>Serial downscaling–upscaling with skip connections</strong>—pioneered by Fully Convolutional Networks (<strong>FCN</strong>) [Long et al., 2014] and <strong>U-Net</strong> [Ronneberger et al., 2015]: high-resolution feature maps computed <em>before</em> downscaling are routed via lateral skip connections (§4.7) directly to the symmetrical decoder layers operating at the <em>same spatial resolution after</em> upscaling (by addition or channel concatenation). Deep layers supply global semantic identity ("pedestrian"), while early skip pathways supply sub-pixel edge geometry.</li>
+          <li><strong>Parallel multi-scale pyramid pooling</strong>—exemplified by the <strong>Pyramid Scene Parsing Network (PSPNet)</strong> [Zhao et al., 2016] (illustrated on urban street scenes in Fleuret Figure 6.3): after a convolutional backbone extracts rich mid-resolution features, multiple parallel branches pool and convolve the map across coarse-to-fine grid scales simultaneously, upscale all branches back to the shared high resolution, and <strong>concatenate</strong> the resulting multi-scale channels before a final convolutional readout predicts per-pixel classes.</li>
+        </ol>
+        <p>
+          Training minimizes the standard <strong>cross-entropy loss summed across all <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> pixels</strong>. Because manually tracing pixel-accurate polygons around every leaf, signpost, and pedestrian in an image takes up to an hour per frame (Cityscapes contains just 25,000 labeled images—recall Table 3.1), segmentation networks, just like object detectors, almost always initialize by <strong>fine-tuning a backbone pre-trained on large-scale ImageNet classification</strong>.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="speech-recognition">6.5 Speech Recognition</h2>
+        <p>
+          <strong>Speech recognition</strong> converts a continuous acoustic waveform into a discrete sequence of words. For decades, automatic speech recognition (ASR) required intricate, multi-component engineering pipelines combining hand-crafted phonetic dictionaries, Hidden Markov Models for variable-duration alignment, and separate <math><mi>n</mi></math>-gram language models. A remarkably clean modern formulation—exemplified by OpenAI's <strong>Whisper</strong> [Radford et al., 2022]—sweeps that machinery aside, casting speech recognition directly as <strong>sequence-to-sequence translation</strong> solved end-to-end by a standard attention-based <strong>Transformer</strong> (§5.3, Figure 5.7).
+        </p>
+
+        <h3>Spectrogram Stem, Encoder–Decoder Transformer, and Multi-Task Tokens</h3>
+        <p>
+          Whisper bridges raw sound and natural language through a streamlined pipeline:
+        </p>
+        <ul>
+          <li><strong>Time–frequency audio input (<math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math> spectrogram):</strong> Rather than feeding raw 16 kHz air-pressure samples (tens of thousands of scalars per second) directly into quadratic attention, the sound waveform is first transformed via short-time Fourier analysis into a <strong>spectrogram</strong>—a 1D temporal sequence of shape <math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math> encoding, at every short time window <math><mrow><mi>t</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>T</mi><mo>}</mo></mrow></math>, a vector of log-energies across <math><mi>D</mi></math> perceptually spaced (Mel) frequency bands.</li>
+          <li><strong>Subword text representation:</strong> Target transcripts are tokenized into discrete integer IDs using a <strong>Byte Pair Encoding (BPE) tokenizer</strong> (§3.2).</li>
+          <li><strong>1D Convolutional stem → Transformer Encoder:</strong> The <math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math> spectrogram passes through a few local <strong>1D convolutional layers</strong> (§4.2) that capture short-term phonetic transitions and downsample temporal length slightly before feeding into the bidirectional <strong>Transformer encoder</strong>.</li>
+          <li><strong>Multi-task Autoregressive Decoder:</strong> Conditioning on the encoder's acoustic representations via cross-attention, the causal <strong>Transformer decoder</strong> autoregressively emits discrete tokens specifying one of several unified training objectives:
+            <ol>
+              <li><strong>Transcription</strong> of spoken English or non-English multilingual speech into text in the same language,</li>
+              <li><strong>Speech-to-text translation</strong> directly from any spoken language into English text, or</li>
+              <li><strong>Detection of non-speech intervals</strong>, such as background music, silence, or ambient environmental noise.</li>
+            </ol>
+          </li>
+        </ul>
+
+        <div class="arch-diagram" aria-label="Whisper Speech Recognition Architecture">
+          <div class="arch-stack">
+            <div class="arch-row">
+              <span class="arch-left-note">Target tokens</span>
+              <div class="arch-box arch-box--op"><math><mrow><mover><mi>P</mi><mo>ˆ</mo></mover><mo>(</mo><msub><mi>Y</mi><mn>1</mn></msub><mo>)</mo><mo>,</mo><mo>…</mo><mo>,</mo><mover><mi>P</mi><mo>ˆ</mo></mover><mo>(</mo><msub><mi>Y</mi><mi>S</mi></msub><mo>∣</mo><msub><mi>Y</mi><mrow><mo>&lt;</mo><mi>S</mi></mrow></msub><mo>,</mo><mi>X</mi><mo>)</mo></mrow></math></div>
+              <span class="arch-right-note">BPE words / task tags</span>
+            </div>
+            <div class="arch-arrow">↑</div>
+            <div class="arch-row">
+              <span class="arch-left-note">Causal + Cross-Att</span>
+              <div class="arch-box arch-box--trainable">Transformer Decoder</div>
+              <span class="arch-right-note"><span class="arch-param">[transcribe | translate | nospeech]</span></span>
+            </div>
+            <div class="arch-arrow">↑ <small>(keys &amp; values from encoder)</small></div>
+            <div class="arch-row">
+              <span class="arch-left-note">Bidirectional Self-Att</span>
+              <div class="arch-box arch-box--trainable">Transformer Encoder</div>
+              <span class="arch-right-note"><math><mrow><msup><mi>T</mi><mo>′</mo></msup><mo>×</mo><msub><mi>D</mi><mtext>model</mtext></msub></mrow></math></span>
+            </div>
+            <div class="arch-arrow">↑</div>
+            <div class="arch-row">
+              <span class="arch-left-note">Local acoustic stem</span>
+              <div class="arch-box arch-box--trainable">1D Conv Layers</div>
+              <span class="arch-right-note">compresses time axis</span>
+            </div>
+            <div class="arch-arrow">↑</div>
+            <div class="arch-row">
+              <span class="arch-left-note">Audio signal</span>
+              <div class="arch-box arch-box--op">Spectrogram (<math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math>)</div>
+              <span class="arch-right-note"><math><mi>D</mi></math> frequency-band energies</span>
+            </div>
+          </div>
+          <div class="arch-diagram__caption">
+            <strong>Whisper Sequence-to-Sequence Pipeline [Radford et al., 2022]:</strong> Unifying multilingual transcription, translation to English, and non-speech detection under special decoder tokens unlocks training on hundreds of thousands of hours of diverse web audio.
+          </div>
+        </div>
+
+        <p>
+          Folding all of these tasks into a single token-stream interface allows Whisper to leverage massive, weakly curated internet datasets (680,000 hours of diverse audio sources paired with heterogeneous subtitles and transcripts).
+        </p>
+
+        <div class="callout callout--modern">
+          <p class="callout__title">Prediction vs. Synthesis: Deterministic Transcription as Conditional Generation</p>
+          <p>
+            Fleuret highlights a subtle conceptual bridge here (p. 133): even though the practical goal of speech recognition is to recover a transcript <em>as deterministically as possible</em> from the spoken audio, mathematically Whisper does not regress a fixed structure—it <strong>samples from an autoregressive text distribution conditioned on an audio signal</strong>, <math><mrow><munderover><mo>∏</mo><mrow><mi>s</mi><mo>=</mo><mn>1</mn></mrow><mi>S</mi></munderover><mover><mi>P</mi><mo>ˆ</mo></mover><mo>(</mo><msub><mi>Y</mi><mi>s</mi></msub><mo>∣</mo><msub><mi>Y</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Y</mi><mrow><mi>s</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><msub><mi>X</mi><mtext>audio</mtext></msub><mo>)</mo></mrow></math>. Architecturally, its decoder is virtually identical to the generative GPT language models we will study in Chapter 7 (§7.1), foreshadowing how modern multimodal foundation models blur the boundary between "prediction" and "synthesis."
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="text-image-clip">6.6 Text-Image Representations (CLIP)</h2>
+        <p>
+          Standard image classifiers (§6.2) lock visual semantics behind a fixed <math><mi>C</mi></math>-way linear readout: a model trained on 1,000 ImageNet classes treats class #281 ("tabby cat") and class #282 ("tiger cat") as orthogonal one-hot indices and cannot recognize a 1,001st concept ("skateboard") without collecting labeled examples and retraining a new head. A far more flexible paradigm learns <strong>consistent joint representations of images and natural language</strong>, mapping both a photograph and a free-form textual description of that photograph to the same point in a shared feature space <math><msup><mi>ℝ</mi><mi>D</mi></msup></math>.
+        </p>
+        <p>
+          <strong>Contrastive Language-Image Pre-training (CLIP)</strong> [Radford et al., 2021] realizes this idea at web scale by pairing two Transformer encoders from §5.3:
+        </p>
+        <ul>
+          <li><strong>Image encoder <math><mi>f</mi></math>:</strong> a <strong>Vision Transformer (ViT)</strong> mapping an input image <math><mi>i</mi></math> to a unit-normalized feature vector <math><mrow><mi>f</mi><mo>(</mo><mi>i</mi><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math>.</li>
+          <li><strong>Text encoder <math><mi>g</mi></math>:</strong> a <strong>GPT</strong> causal Transformer repurposed from next-token generation into a global sequence encoder. Specifically, CLIP appends an <strong>"end of sentence" (EOS)</strong> token to the input token sequence and extracts the <strong>representation of that EOS token in the final layer</strong> (projected and normalized) as the text embedding <math><mrow><mi>g</mi><mo>(</mo><mi>t</mi><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math>, with embedding dimension <math><mi>D</mi></math> between <math><mn>512</mn></math> and <math><mn>1024</mn></math> depending on model configuration. (Notice why EOS must sit at the <em>end</em>: because a GPT uses a causal attention mask, only the final token position can attend backward across every word in the prompt!)</li>
+        </ul>
+
+        <h3>Symmetric Contrastive Loss Over an <math><mrow><mi>N</mi><mo>×</mo><mi>N</mi></mrow></math> Mini-Batch</h3>
+        <p>
+          Both encoders <math><mi>f</mi></math> and <math><mi>g</mi></math> are trained jointly <strong>from scratch</strong> on a dataset of <strong>400 million image-text pairs <math><mrow><mo>(</mo><msub><mi>i</mi><mi>k</mi></msub><mo>,</mo><msub><mi>t</mi><mi>k</mi></msub><mo>)</mo></mrow></math></strong> collected from public web pages. Why not train <math><mi>g</mi></math> autoregressively to predict exact caption words from <math><mi>i</mi></math>? Because alt-text on the internet is noisy and underspecified—the same photograph might be captioned <code>"Golden Gate at sunset"</code>, <code>"DSC_0492.JPG — San Francisco trip"</code>, or <code>"fog rolling under red suspension bridge"</code>. Predicting exact word sequences wastes capacity on arbitrary phrasing, whereas matching <em>which</em> image goes with <em>which</em> caption extracts clean shared semantics!
+        </p>
+        <p>
+          Given a mini-batch of <math><mi>N</mi></math> pairs <math><mrow><mo>(</mo><msub><mi>i</mi><mn>1</mn></msub><mo>,</mo><msub><mi>t</mi><mn>1</mn></msub><mo>)</mo><mo>,</mo><mo>…</mo><mo>,</mo><mo>(</mo><msub><mi>i</mi><mi>N</mi></msub><mo>,</mo><msub><mi>t</mi><mi>N</mi></msub><mo>)</mo></mrow></math> (with <math><mi>N</mi></math> scaled up to <math><mrow><mn>32,768</mn></mrow></math> across distributed GPUs), CLIP computes embeddings for all <math><mi>N</mi></math> images and all <math><mi>N</mi></math> texts, and evaluates a cosine similarity measure across <em>all <math><msup><mi>N</mi><mn>2</mn></msup></math> possible pairings</em>—both true pairs <math><mrow><mo>(</mo><mi>m</mi><mo>=</mo><mi>n</mi><mo>)</mo></mrow></math> and mismatched cross-pairs <math><mrow><mo>(</mo><mi>m</mi><mo>≠</mo><mi>n</mi><mo>)</mo></mrow></math>—forming an <math><mrow><mi>N</mi><mo>×</mo><mi>N</mi></mrow></math> similarity matrix:
+        </p>
+        <math display="block">
+          <mrow>
+            <msub><mi>l</mi><mrow><mi>m</mi><mo>,</mo><mi>n</mi></mrow></msub>
+            <mo>=</mo>
+            <mi>f</mi><mo>(</mo><msub><mi>i</mi><mi>m</mi></msub><mo>)</mo><mo>⋅</mo><mi>g</mi><mo>(</mo><msub><mi>t</mi><mi>n</mi></msub><mo>)</mo><mo>,</mo>
+            <mspace width="1.2em"></mspace>
+            <mi>m</mi><mo>=</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>N</mi><mo>,</mo>
+            <mspace width="0.7em"></mspace>
+            <mi>n</mi><mo>=</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>N</mi><mo>.</mo>
+          </mrow>
+        </math>
+        <p>
+          (In implementation, unit-norm dot products are multiplied by a learned inverse temperature <math><mrow><mn>1</mn><mo>/</mo><mi>τ</mi></mrow></math> so logits can span sharp probability ratios.) Training minimizes a <strong>symmetric cross-entropy contrastive loss</strong> (InfoNCE) along both axes simultaneously:
+        </p>
+        <ul>
+          <li><strong>Column-wise (Text → Image retrieval):</strong> For every caption <math><mrow><mi>n</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>N</mi><mo>}</mo></mrow></math>, the <math><mi>n</mi></math>-th column <math><mrow><mo>(</mo><msub><mi>l</mi><mrow><mn>1</mn><mo>,</mo><mi>n</mi></mrow></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>l</mi><mrow><mi>N</mi><mo>,</mo><mi>n</mi></mrow></msub><mo>)</mo></mrow></math> is interpreted as <math><mi>N</mi></math>-class logits predicting ground-truth image index <math><mi>n</mi></math>.</li>
+          <li><strong>Row-wise (Image → Text retrieval):</strong> Symmetrically, for every image <math><mrow><mi>n</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>N</mi><mo>}</mo></mrow></math>, the <math><mi>n</mi></math>-th row <math><mrow><mo>(</mo><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mn>1</mn></mrow></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mi>N</mi></mrow></msub><mo>)</mo></mrow></math> is interpreted as <math><mi>N</mi></math>-class logits predicting ground-truth caption index <math><mi>n</mi></math>.</li>
+        </ul>
+        <math display="block">
+          <mrow>
+            <msub><mi>ℒ</mi><mtext>CLIP</mtext></msub>
+            <mo>=</mo>
+            <mo>−</mo><mfrac><mn>1</mn><mrow><mn>2</mn><mi>N</mi></mrow></mfrac>
+            <munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
+            <mrow><mo>(</mo><mrow>
+              <mi>log</mi><mfrac>
+                <mrow><mi>exp</mi><mo>(</mo><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mi>n</mi></mrow></msub><mo>/</mo><mi>τ</mi><mo>)</mo></mrow>
+                <mrow><munderover><mo>∑</mo><mrow><mi>m</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover><mi>exp</mi><mo>(</mo><msub><mi>l</mi><mrow><mi>m</mi><mo>,</mo><mi>n</mi></mrow></msub><mo>/</mo><mi>τ</mi><mo>)</mo></mrow>
+              </mfrac>
+              <mo>+</mo>
+              <mi>log</mi><mfrac>
+                <mrow><mi>exp</mi><mo>(</mo><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mi>n</mi></mrow></msub><mo>/</mo><mi>τ</mi><mo>)</mo></mrow>
+                <mrow><munderover><mo>∑</mo><mrow><mi>m</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover><mi>exp</mi><mo>(</mo><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mi>m</mi></mrow></msub><mo>/</mo><mi>τ</mi><mo>)</mo></mrow>
+              </mfrac>
+            </mrow><mo>)</mo></mrow>
+          </mrow>
+        </math>
+        <p>
+          Minimizing this objective forces every diagonal entry <math><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mi>n</mi></mrow></msub></math> to strictly dominate <em>both</em> every other image paired with text <math><mi>n</mi></math> (<math><msub><mi>l</mi><mrow><mi>m</mi><mo>,</mo><mi>n</mi></mrow></msub></math>) and every other text paired with image <math><mi>n</mi></math> (<math><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mi>m</mi></mrow></msub></math>) for all <math><mrow><mi>m</mi><mo>≠</mo><mi>n</mi></mrow></math>. Notice the hardware elegance (§2.1): computing <math><mi>N</mi></math> image embeddings and <math><mi>N</mi></math> text embeddings costs only <math><mrow><mn>2</mn><mi>N</mi></mrow></math> encoder evaluations, yet yields <math><mrow><mi>N</mi><mo>(</mo><mi>N</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></math> negative contrastive pairs via a single dense matrix multiplication <math><mrow><mi>F</mi><msup><mi>G</mi><mo>⊤</mo></msup></mrow></math>!
+        </p>
+
+        <h3>Zero-Shot Prediction and Out-of-Distribution Robustness</h3>
+        <p>
+          Once trained, CLIP unlocks <strong>zero-shot prediction</strong>: classifying images across a brand-new set of candidate categories <em>without a single labeled training example</em>. One simply phrases each candidate class <math><mrow><mi>c</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>C</mi><mo>}</mo></mrow></math> as a natural-language prompt matching web-caption phrasing—such as <code>"a photo of a {class}."</code>, <code>"satellite imagery of {class}."</code> (predicting <code>roundabout</code> with 96.4% probability across 45 aerial classes in RESISC45, Fleuret Fig. 6.4), or <code>"a photo of a person {action}."</code> (predicting <code>volleyball spiking</code> with 99.3% across 101 video actions in UCF101)—computes the <math><mi>C</mi></math> text embeddings <math><mrow><mi>g</mi><mo>(</mo><msub><mi>t</mi><mn>1</mn></msub><mo>)</mo><mo>,</mo><mo>…</mo><mo>,</mo><mi>g</mi><mo>(</mo><msub><mi>t</mi><mi>C</mi></msub><mo>)</mo></mrow></math> once, and picks the highest cosine match <math><mrow><mi>f</mi><mo>(</mo><mi>i</mi><mo>)</mo><mo>⋅</mo><mi>g</mi><mo>(</mo><msub><mi>t</mi><mi>c</mi></msub><mo>)</mo></mrow></math>. (When domain concepts are subtle or subjective—such as pixelated grayscale facial expressions in FER2013 in Fig. 6.4 top—zero-shot prompts can misfire without domain adaptation, highlighting how prompt phrasing shapes the induced linear classifier.)
+        </p>
+        <p>
+          Beyond zero-shot flexibility, natural-language supervision yields a striking jump in <strong>distributional robustness</strong>. Because internet captions describe rich compositions, lighting, actions, and background context rather than a single category integer, CLIP cannot rely solely on fragile shortcut textures (e.g., classifying any green pasture as "cow"). As a result, CLIP excels on challenging benchmarks like <strong>ImageNet Adversarial</strong> [Hendrycks et al., 2019]—datasets explicitly curated from real photographs where spurious background or texture cues favored by standard ResNet classifiers have been naturally degraded or inverted.
+        </p>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 1: CLIP N x N CONTRASTIVE PLAYGROUND -->
+        <section class="sandbox" id="clip-lab" aria-label="Interactive CLIP N by N Contrastive Similarity Matrix and Zero-Shot Playground">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: CLIP <math><mrow><mi>N</mi><mo>×</mo><mi>N</mi></mrow></math> Contrastive Matrix &amp; Zero-Shot Retrieval</h3>
+            <span class="sandbox__hint">Click or hover any cell <math><mrow><mo>(</mo><mi>m</mi><mo>,</mo><mi>n</mi><mo>)</mo></mrow></math> to inspect row (Image→Text) &amp; column (Text→Image) softargmax</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="CLIP alignment presets">
+            <button type="button" class="preset-btn" data-clip-preset="trained" aria-pressed="true">Trained CLIP (α=0.88, τ=0.07)</button>
+            <button type="button" class="preset-btn" data-clip-preset="init" aria-pressed="false">Random Init (α=0.04, τ=0.20)</button>
+            <button type="button" class="preset-btn" data-clip-preset="shortcut" aria-pressed="false">Road Shortcut Confusion (α=0.46)</button>
+            <button type="button" class="preset-btn" data-clip-preset="hightemp" aria-pressed="false">Diffuse High Temp (α=0.88, τ=0.40)</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap" style="aspect-ratio: 16 / 9.5; min-block-size: 19.5rem;">
+            <canvas id="clip-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Diagonal Mean Cosine</span>
+              <span class="metric-box__value" id="clip-met-diag">+0.88</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Image → Text CE (Rows)</span>
+              <span class="metric-box__value" id="clip-met-rowloss">0.002</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Text → Image CE (Cols)</span>
+              <span class="metric-box__value" id="clip-met-colloss">0.002</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Symmetric CLIP Loss</span>
+              <span class="metric-box__value" id="clip-met-totalloss">0.002</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Encoder alignment strength (<math><mi>α</mi></math>)</span>
+                <span class="control-group__val" id="clip-val-align">0.88</span>
+              </span>
+              <input type="range" id="clip-ctrl-align" min="0" max="1" step="0.02" value="0.88">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Softmax temperature (<math><mi>τ</mi></math>, logit scale <math><mrow><mn>1</mn><mo>/</mo><mi>τ</mi></mrow></math>)</span>
+                <span class="control-group__val" id="clip-val-temp">0.07</span>
+              </span>
+              <input type="range" id="clip-ctrl-temp" min="0.03" max="0.50" step="0.01" value="0.07">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="reinforcement-learning">6.7 Reinforcement Learning</h2>
+        <p>
+          In §§6.1–6.6, predictions did not alter future inputs: misclassifying a cow does not change the next photograph in the dataset. Many real-world decision problems—such as strategy games, autonomous navigation, or robotic control—break this static assumption. They unfold over discrete time steps <math><mrow><mi>t</mi><mo>=</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>,</mo><mn>2</mn><mo>,</mo><mo>…</mo></mrow></math> through an environmental state process <math><msub><mi>S</mi><mi>t</mi></msub></math> and scalar reward process <math><msub><mi>R</mi><mi>t</mi></msub></math> whose trajectories are actively steered by choosing actions <math><msub><mi>A</mi><mi>t</mi></msub></math>.
+        </p>
+        <p>
+          If the state representation <math><msub><mi>S</mi><mi>t</mi></msub></math> is <strong>Markovian</strong>—meaning that <math><msub><mi>S</mi><mi>t</mi></msub></math> alone carries as much predictive information about the future (<math><mrow><msub><mi>R</mi><mi>t</mi></msub><mo>,</mo><msub><mi>S</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>,</mo><mo>…</mo></mrow></math>) as the entire history of past states <math><mrow><mo>(</mo><msub><mi>S</mi><mn>0</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>S</mi><mi>t</mi></msub><mo>)</mo></mrow></math> up to that instant—the environment forms a <strong>Markovian Decision Process (MDP)</strong>.
+        </p>
+        <p>
+          Given an MDP, the objective of <strong>Reinforcement Learning (RL)</strong> is to discover a <strong>policy</strong> <math><mi>π</mi></math> selecting actions <math><mrow><msub><mi>A</mi><mi>t</mi></msub><mo>=</mo><mi>π</mi><mo>(</mo><msub><mi>S</mi><mi>t</mi></msub><mo>)</mo></mrow></math> so as to maximize the expected <strong>return</strong>, defined as the accumulated discounted future reward:
+        </p>
+        <math display="block">
+          <mrow>
+            <mi>𝔼</mi><mspace width="-0.15em"></mspace><mrow><mo>[</mo><mrow>
+              <munder><mo>∑</mo><mrow><mi>t</mi><mo>≥</mo><mn>0</mn></mrow></munder>
+              <msup><mi>γ</mi><mi>t</mi></msup><msub><mi>R</mi><mi>t</mi></msub>
+            </mrow><mo>]</mo></mrow><mo>,</mo>
+            <mspace width="1.4em"></mspace>
+            <mn>0</mn><mo>&lt;</mo><mi>γ</mi><mo>&lt;</mo><mn>1</mn><mo>.</mo>
+          </mrow>
+        </math>
+        <p>
+          The <strong>discount factor <math><mi>γ</mi></math></strong> keeps the infinite horizon sum mathematically finite whenever rewards are bounded and sets an effective planning horizon of roughly <math><mfrac><mn>1</mn><mrow><mn>1</mn><mo>−</mo><mi>γ</mi></mrow></mfrac></math> steps (e.g., <math><mrow><mi>γ</mi><mo>=</mo><mn>0.99</mn></mrow></math> weighs rewards ~100 steps ahead heavily, whereas <math><mrow><mi>γ</mi><mo>=</mo><mn>0.5</mn></mrow></math> acts myopically).
+        </p>
+
+        <h3>Optimal Action-Values <math><mrow><mi>Q</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>a</mi><mo>)</mo></mrow></math> and the Bellman Equation</h3>
+        <p>
+          How do we reduce long-horizon sequential planning into a prediction problem solvable by neural networks? The key theoretical pivot introduces the <strong>optimal state-action value function <math><mrow><mi>Q</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>a</mi><mo>)</mo></mrow></math></strong>: the expected discounted return obtained if we start in state <math><mi>s</mi></math>, execute action <math><mi>a</mi></math> immediately, and thereafter follow the <strong>optimal policy</strong> forever.
+        </p>
+        <p>
+          If we can predict <math><mrow><mi>Q</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>a</mi><mo>)</mo></mrow></math> accurately, long-horizon foresight is already baked into those scalar scores—so acting optimally requires no tree search at test time, simply picking the greedy action:
+        </p>
+        <math display="block">
+          <mrow>
+            <mi>π</mi><mo>(</mo><mi>s</mi><mo>)</mo>
+            <mo>=</mo>
+            <munder><mi>argmax</mi><mi>a</mi></munder><mspace width="0.2em"></mspace>
+            <mi>Q</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>a</mi><mo>)</mo><mo>.</mo>
+          </mrow>
+        </math>
+        <p>
+          Crucially, thanks to the Markovian assumption, splitting the return sum into the immediate reward <math><msub><mi>R</mi><mi>t</mi></msub></math> plus <math><mi>γ</mi></math> times the optimal return from <math><msub><mi>S</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub></math> onward shows that <math><mi>Q</mi></math> must satisfy a self-consistent fixed-point identity—the <strong>Bellman equation</strong> (Fleuret Equation 6.1):
+        </p>
+        <math display="block">
+          <mrow>
+            <mi>Q</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>a</mi><mo>)</mo>
+            <mo>=</mo>
+            <mi>𝔼</mi><mspace width="-0.15em"></mspace><mrow><mo>[</mo><mrow>
+              <msub><mi>R</mi><mi>t</mi></msub>
+              <mo>+</mo>
+              <mi>γ</mi><mspace width="0.15em"></mspace>
+              <munder><mi>max</mi><msup><mi>a</mi><mo>′</mo></msup></munder><mspace width="0.15em"></mspace>
+              <mi>Q</mi><mo>(</mo><msub><mi>S</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>,</mo><msup><mi>a</mi><mo>′</mo></msup><mo>)</mo>
+              <mspace width="0.35em"></mspace><mo>|</mo><mspace width="0.35em"></mspace>
+              <msub><mi>S</mi><mi>t</mi></msub><mo>=</mo><mi>s</mi><mo>,</mo><mspace width="0.25em"></mspace><msub><mi>A</mi><mi>t</mi></msub><mo>=</mo><mi>a</mi>
+            </mrow><mo>]</mo></mrow><mo>.</mo>
+            <mspace width="1.6em"></mspace>
+            <mtext>(6.1)</mtext>
+          </mrow>
+        </math>
+        <p>
+          Equation 6.1 turns an intractable infinite-horizon sum into a local one-step relationship from which we can train a parametric deep network <math><mrow><mi>Q</mi><mo>(</mo><mo>⋅</mo><mo>,</mo><mo>⋅</mo><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math>.
+        </p>
+
+        <h3 id="dqn-atari">Deep Q-Networks (DQN) on Atari Video Games</h3>
+        <p>
+          In a landmark demonstration of deep reinforcement learning, Mnih et al. [2015] trained a single convolutional architecture—the <strong>Deep Q-Network (DQN)</strong>—to play 49 classic Atari 2600 video games directly from pixel screenshots and game-score changes:
+        </p>
+        <ul>
+          <li><strong>Restoring the Markovian property via 4-frame stacking:</strong> A single static screenshot of <em>Breakout</em> or <em>Pong</em> violates the Markovian assumption—a motionless pixel dot does not reveal whether the ball is hurtling upward toward the bricks or downward toward the paddle! Mnih et al. define <math><msub><mi>S</mi><mi>t</mi></msub></math> as the channel-wise concatenation of the frame at time <math><mi>t</mi></math> and the <strong>three frames that precede it</strong> <math><mrow><mo>(</mo><msub><mi>F</mi><mrow><mi>t</mi><mo>−</mo><mn>3</mn></mrow></msub><mo>,</mo><msub><mi>F</mi><mrow><mi>t</mi><mo>−</mo><mn>2</mn></mrow></msub><mo>,</mo><msub><mi>F</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><msub><mi>F</mi><mi>t</mi></msub><mo>)</mo></mrow></math>, making velocity, speed, and trajectory direction directly observable from <math><msub><mi>S</mi><mi>t</mi></msub></math>.</li>
+          <li><strong>LeNet-style CNN outputting all action values at once:</strong> Rather than feeding <math><mrow><mo>(</mo><mi>s</mi><mo>,</mo><mi>a</mi><mo>)</mo></mrow></math> as input and running a separate forward pass per joystick button, DQN follows the classical structure of a LeNet (§5.2)—two 2D convolutional layers followed by a hidden fully connected layer and a linear output layer—emitting <strong>one scalar output <math><mrow><mi>Q</mi><mo>(</mo><msub><mi>S</mi><mi>t</mi></msub><mo>,</mo><mi>a</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> per legal action <math><mi>a</mi></math></strong> in a single forward pass.</li>
+          <li><strong>Experience replay &amp; Temporal-Difference (TD) SGD (Equation 6.2):</strong> Training directly on consecutive frames of a single live game violates SGD's exchangeability assumption (§3.3), causing strong temporal correlations to destabilize weights. Instead, DQN alternates between playing/recording episodes into a replay memory and sampling random mini-batches of stored transition tuples <math><mrow><mo>(</mo><msub><mi>s</mi><mi>n</mi></msub><mo>,</mo><msub><mi>a</mi><mi>n</mi></msub><mo>,</mo><msub><mi>r</mi><mi>n</mi></msub><mo>,</mo><msubsup><mi>s</mi><mi>n</mi><mo>′</mo></msubsup><mo>)</mo><mo>∼</mo><mo>(</mo><msub><mi>S</mi><mi>t</mi></msub><mo>,</mo><msub><mi>A</mi><mi>t</mi></msub><mo>,</mo><msub><mi>R</mi><mi>t</mi></msub><mo>,</mo><msub><mi>S</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>)</mo></mrow></math> across diverse past episodes and time steps, taking one SGD step on (Fleuret Equation 6.2):</li>
+        </ul>
+        <math display="block">
+          <mrow>
+            <mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <mfrac><mn>1</mn><mi>N</mi></mfrac>
+            <munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
+            <msup><mrow><mo>(</mo><mrow>
+              <mi>Q</mi><mo>(</mo><msub><mi>s</mi><mi>n</mi></msub><mo>,</mo><msub><mi>a</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo>
+              <mo>−</mo>
+              <msub><mi>y</mi><mi>n</mi></msub>
+            </mrow><mo>)</mo></mrow><mn>2</mn></msup><mo>,</mo>
+            <mspace width="1.6em"></mspace>
+            <mtext>(6.2)</mtext>
+          </mrow>
+        </math>
+        <p>
+          where <math><mrow><msub><mi>y</mi><mi>n</mi></msub><mo>=</mo><msub><mi>r</mi><mi>n</mi></msub></mrow></math> if <math><msubsup><mi>s</mi><mi>n</mi><mo>′</mo></msubsup></math> ends the episode (game over), and <math><mrow><msub><mi>y</mi><mi>n</mi></msub><mo>=</mo><msub><mi>r</mi><mi>n</mi></msub><mo>+</mo><mi>γ</mi><mspace width="0.15em"></mspace><msub><mi>max</mi><mi>a</mi></msub><mspace width="0.15em"></mspace><mi>Q</mi><mo>(</mo><msubsup><mi>s</mi><mi>n</mi><mo>′</mo></msubsup><mo>,</mo><mi>a</mi><mo>;</mo><mover><mi>w</mi><mo>¯</mo></mover><mo>)</mo></mrow></math> otherwise.
+        </p>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Why <math><mover><mi>w</mi><mo>¯</mo></mover></math> Must Be a Constant (Stop-Gradient) Copy of <math><mi>w</mi></math></p>
+          <p>
+            In Equation 6.2, <math><mover><mi>w</mi><mo>¯</mo></mover></math> denotes a <strong>constant copy of <math><mi>w</mi></math> through which gradients do not propagate</strong> (in PyTorch, <code>y_n.detach()</code>, often updated periodically from <math><mi>w</mi></math>). Two complementary reasons make this indispensable:
+          </p>
+          <ol>
+            <li><strong>Expectation vs. single-sample target (Fleuret p. 139):</strong> In Bellman's Equation 6.1, the true target is the <em>conditional expectation</em> <math><mrow><mi>𝔼</mi><mo>[</mo><msub><mi>y</mi><mi>n</mi></msub><mo>∣</mo><msub><mi>s</mi><mi>n</mi></msub><mo>,</mo><msub><mi>a</mi><mi>n</mi></msub><mo>]</mo></mrow></math>, whereas Equation 6.2 plugs a <em>single noisy realization</em> <math><msub><mi>y</mi><mi>n</mi></msub></math> directly inside a square. Differentiating through both <math><mrow><mi>Q</mi><mo>(</mo><msub><mi>s</mi><mi>n</mi></msub><mo>,</mo><msub><mi>a</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> and <math><mrow><mi>Q</mi><mo>(</mo><msubsup><mi>s</mi><mi>n</mi><mo>′</mo></msubsup><mo>,</mo><mi>a</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> introduces correlated transition-variance bias (trying to pull future states backward toward predecessor estimates!). Holding <math><mover><mi>w</mi><mo>¯</mo></mover></math> fixed yields the clean semi-gradient <math><mrow><mn>2</mn><mo>(</mo><mi>Q</mi><mo>(</mo><msub><mi>s</mi><mi>n</mi></msub><mo>,</mo><msub><mi>a</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mo>−</mo><msub><mi>y</mi><mi>n</mi></msub><mo>)</mo><msub><mo>∇</mo><mi>w</mi></msub><mi>Q</mi><mo>(</mo><msub><mi>s</mi><mi>n</mi></msub><mo>,</mo><msub><mi>a</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math>.</li>
+            <li><strong>Preventing moving-target feedback loops:</strong> Because adjacent frames <math><msub><mi>s</mi><mi>n</mi></msub></math> and <math><msubsup><mi>s</mi><mi>n</mi><mo>′</mo></msubsup></math> look nearly identical in pixel space, a shared CNN changes <math><mrow><mi>Q</mi><mo>(</mo><msub><mi>s</mi><mi>n</mi></msub><mo>,</mo><mo>⋅</mo><mo>)</mo></mrow></math> and <math><mrow><mi>Q</mi><mo>(</mo><msubsup><mi>s</mi><mi>n</mi><mo>′</mo></msubsup><mo>,</mo><mo>⋅</mo><mo>)</mo></mrow></math> in tandem—chasing a runaway moving target unless <math><mover><mi>w</mi><mo>¯</mo></mover></math> anchors the bootstrap value.</li>
+          </ol>
+        </div>
+
+        <h3><math><mi>ϵ</mi></math>-Greedy Exploration and Learned Foresight in Breakout</h3>
+        <p>
+          How should the agent choose actions while collecting episodes? Always picking <math><mrow><msub><mi>argmax</mi><mi>a</mi></msub><mspace width="0.15em"></mspace><mi>Q</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>a</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> early in training locks the agent into whatever arbitrary actions initially happened to have positive random weights, starving unvisited states of data. Mnih et al. [2015] use the <strong><math><mi>ϵ</mi></math>-greedy strategy</strong>: at each step, pick an action uniformly at random with probability <math><mi>ϵ</mi></math> to encourage <strong>exploration</strong>, and execute the greedy action <math><mrow><msub><mi>argmax</mi><mi>a</mi></msub><mspace width="0.15em"></mspace><mi>Q</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>a</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> with probability <math><mrow><mn>1</mn><mo>−</mo><mi>ϵ</mi></mrow></math> (annealing <math><mi>ϵ</mi></math> gradually from <math><mn>1.0</mn></math> down to <math><mn>0.1</mn></math>).
+        </p>
+        <p>
+          Trained over <strong>10 million frames</strong>—equivalent to slightly less than <strong>eight days</strong> of real-time gameplay—DQN learns remarkably sharp estimates of future state value <math><mrow><mi>V</mi><mo>(</mo><msub><mi>S</mi><mi>t</mi></msub><mo>)</mo><mo>=</mo><msub><mi>max</mi><mi>a</mi></msub><mspace width="0.15em"></mspace><mi>Q</mi><mo>(</mo><msub><mi>S</mi><mi>t</mi></msub><mo>,</mo><mi>a</mi><mo>)</mo></mrow></math> (Figure 6.5) and matches or surpasses human expert performance on a majority of the <strong>49 Atari games</strong> evaluated.
+        </p>
+
+        <!-- SVG FIGURE 6.5: DQN BREAKOUT STATE VALUE EVOLUTION -->
+        <figure class="figure-card" id="fig-dqn-breakout">
+          <svg viewBox="0 0 760 280" role="img" aria-labelledby="fig-dqn-title fig-dqn-desc">
+            <title id="fig-dqn-title">Figure 6.5: Evolution of DQN state value V(S_t) = max_a Q(S_t, a) during Atari Breakout</title>
+            <desc id="fig-dqn-desc">Four Breakout game states (1: clearing brick, 2: clearing brick, 3: approaching tunnel to top row, 4: ball trapped above top brick wall) aligned with a curve of predicted state value rising from 16 to 24.5.</desc>
+
+            <!-- 4 Mini Atari Breakout Screens at top -->
+            <!-- Screen 1 -->
+            <g transform="translate(88, 16)">
+              <rect width="118" height="106" rx="4" fill="#111318" stroke="var(--border-strong)" stroke-width="1.4"/>
+              <text x="59" y="12" text-anchor="middle" font-family="var(--font-mono)" font-size="8.5" fill="#9ca3af">052   5   1</text>
+              <rect x="8" y="20" width="102" height="5" fill="#ef4444"/>
+              <rect x="8" y="25" width="102" height="5" fill="#f97316"/>
+              <rect x="8" y="30" width="102" height="5" fill="#eab308"/>
+              <rect x="8" y="35" width="76" height="5" fill="#22c55e"/>
+              <rect x="8" y="40" width="60" height="5" fill="#3b82f6"/>
+              <!-- Trajectory & ball about to hit brick -->
+              <path d="M58,96 L92,43" stroke="#9ca3af" stroke-width="1" stroke-dasharray="2,2"/>
+              <rect x="89" y="41" width="4" height="4" fill="#f87171"/>
+              <rect x="46" y="97" width="24" height="4" rx="1" fill="#f87171"/>
+              <circle cx="0" cy="0" r="10" fill="var(--accent)"/>
+              <text x="0" y="3.5" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" font-weight="700" fill="#ffffff">1</text>
+            </g>
+
+            <!-- Screen 2 -->
+            <g transform="translate(248, 16)">
+              <rect width="118" height="106" rx="4" fill="#111318" stroke="var(--border-strong)" stroke-width="1.4"/>
+              <text x="59" y="12" text-anchor="middle" font-family="var(--font-mono)" font-size="8.5" fill="#9ca3af">056   5   1</text>
+              <rect x="8" y="20" width="102" height="5" fill="#ef4444"/>
+              <rect x="8" y="25" width="102" height="5" fill="#f97316"/>
+              <rect x="8" y="30" width="90" height="5" fill="#eab308"/>
+              <rect x="8" y="35" width="70" height="5" fill="#22c55e"/>
+              <rect x="8" y="40" width="52" height="5" fill="#3b82f6"/>
+              <path d="M72,96 L96,36" stroke="#9ca3af" stroke-width="1" stroke-dasharray="2,2"/>
+              <rect x="93" y="34" width="4" height="4" fill="#f87171"/>
+              <rect x="60" y="97" width="24" height="4" rx="1" fill="#f87171"/>
+              <circle cx="0" cy="0" r="10" fill="var(--accent)"/>
+              <text x="0" y="3.5" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" font-weight="700" fill="#ffffff">2</text>
+            </g>
+
+            <!-- Screen 3: Tunnel nearly open! -->
+            <g transform="translate(408, 16)">
+              <rect width="118" height="106" rx="4" fill="#111318" stroke="var(--border-strong)" stroke-width="1.4"/>
+              <text x="59" y="12" text-anchor="middle" font-family="var(--font-mono)" font-size="8.5" fill="#9ca3af">065   5   1</text>
+              <!-- Narrow tunnel on left column x=14..22 -->
+              <rect x="8" y="20" width="6" height="25" fill="#ef4444"/>
+              <rect x="14" y="20" width="8" height="5" fill="#ef4444"/>
+              <rect x="22" y="20" width="88" height="5" fill="#ef4444"/>
+              <rect x="22" y="25" width="88" height="5" fill="#f97316"/>
+              <rect x="22" y="30" width="88" height="5" fill="#eab308"/>
+              <rect x="22" y="35" width="70" height="5" fill="#22c55e"/>
+              <path d="M52,96 L17,27" stroke="#9ca3af" stroke-width="1.1" stroke-dasharray="2,2"/>
+              <rect x="15" y="26" width="4" height="4" fill="#fbbf24"/>
+              <rect x="42" y="97" width="24" height="4" rx="1" fill="#f87171"/>
+              <circle cx="0" cy="0" r="10" fill="var(--accent)"/>
+              <text x="0" y="3.5" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" font-weight="700" fill="#ffffff">3</text>
+            </g>
+
+            <!-- Screen 4: Breakthrough above top row! -->
+            <g transform="translate(568, 16)">
+              <rect width="118" height="106" rx="4" fill="#111318" stroke="var(--border-strong)" stroke-width="1.4"/>
+              <text x="59" y="12" text-anchor="middle" font-family="var(--font-mono)" font-size="8.5" fill="#9ca3af">072   5   1</text>
+              <!-- Tunnel completely open at x=14..22; ball bouncing above red row! -->
+              <rect x="8" y="24" width="6" height="20" fill="#ef4444"/>
+              <rect x="22" y="24" width="88" height="5" fill="#ef4444"/>
+              <rect x="22" y="29" width="88" height="5" fill="#f97316"/>
+              <rect x="22" y="34" width="88" height="5" fill="#eab308"/>
+              <rect x="22" y="39" width="70" height="5" fill="#22c55e"/>
+              <path d="M18,22 L38,15 L58,23 L78,15" fill="none" stroke="#4ade80" stroke-width="1.2" stroke-dasharray="2,2"/>
+              <rect x="56" y="19" width="4.5" height="4.5" fill="#4ade80"/>
+              <rect x="46" y="97" width="24" height="4" rx="1" fill="#f87171"/>
+              <circle cx="0" cy="0" r="10" fill="var(--accent-green)"/>
+              <text x="0" y="3.5" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" font-weight="700" fill="#ffffff">4</text>
+            </g>
+
+            <!-- Bottom Plot: V(S_t) vs Frame Number (0 .. 120) -->
+            <!-- Plot area: x=76..716 (width 640), y=142..246 (height 104), V in [15 .. 25] -->
+            <line x1="76" y1="142" x2="76" y2="246" stroke="var(--border-strong)" stroke-width="1.3"/>
+            <line x1="76" y1="246" x2="716" y2="246" stroke="var(--border-strong)" stroke-width="1.3"/>
+
+            <text x="32" y="196" text-anchor="middle" transform="rotate(-90 32 196)" font-family="var(--font-sans)" font-size="11.5" font-weight="600" fill="var(--text-secondary)">Value V(Sₜ)</text>
+            <text x="396" y="272" text-anchor="middle" font-family="var(--font-sans)" font-size="11.5" font-weight="600" fill="var(--text-secondary)">Frame number</text>
+
+            <!-- Y ticks: 15, 20, 25 -->
+            <text x="69" y="249" text-anchor="end" font-family="var(--font-mono)" font-size="10" fill="var(--text-muted)">15</text>
+            <line x1="76" y1="194" x2="716" y2="194" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="3,3"/>
+            <text x="69" y="198" text-anchor="end" font-family="var(--font-mono)" font-size="10" fill="var(--text-muted)">20</text>
+            <line x1="76" y1="142" x2="716" y2="142" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="3,3"/>
+            <text x="69" y="146" text-anchor="end" font-family="var(--font-mono)" font-size="10" fill="var(--text-muted)">25</text>
+
+            <!-- X ticks: 0, 20, 40, 60, 80, 100, 120 -->
+            <text x="76" y="259" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)">0</text>
+            <text x="183" y="259" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)">20</text>
+            <text x="289" y="259" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)">40</text>
+            <text x="396" y="259" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)">60</text>
+            <text x="503" y="259" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)">80</text>
+            <text x="609" y="259" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)">100</text>
+            <text x="716" y="259" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)">120</text>
+
+            <!-- Shaded area + curve -->
+            <path d="M76,236 L102,233 L128,238 L154,230 L175,224 L194,209 L204,234 L232,231 L262,226 L281,212 L292,238 L322,228 L354,220 L386,214 L418,205 L452,199 L484,188 L512,184 L529,173 L546,202 L575,186 L604,168 L636,158 L656,149 L684,158 L716,164 L716,246 L76,246 Z" fill="var(--accent-soft)" opacity="0.55"/>
+            <path d="M76,236 L102,233 L128,238 L154,230 L175,224 L194,209 L204,234 L232,231 L262,226 L281,212 L292,238 L322,228 L354,220 L386,214 L418,205 L452,199 L484,188 L512,184 L529,173 L546,202 L575,186 L604,168 L636,158 L656,149 L684,158 L716,164" fill="none" stroke="var(--accent)" stroke-width="2.3" stroke-linejoin="round"/>
+
+            <!-- Markers 1, 2, 3, 4 on the value curve -->
+            <circle cx="194" cy="209" r="8.5" fill="var(--accent)"/>
+            <text x="194" y="212.5" text-anchor="middle" font-family="var(--font-sans)" font-size="9.5" font-weight="700" fill="#ffffff">1</text>
+
+            <circle cx="281" cy="212" r="8.5" fill="var(--accent)"/>
+            <text x="281" y="215.5" text-anchor="middle" font-family="var(--font-sans)" font-size="9.5" font-weight="700" fill="#ffffff">2</text>
+
+            <circle cx="529" cy="173" r="8.5" fill="var(--accent)"/>
+            <text x="529" y="176.5" text-anchor="middle" font-family="var(--font-sans)" font-size="9.5" font-weight="700" fill="#ffffff">3</text>
+
+            <circle cx="656" cy="149" r="8.5" fill="var(--accent-green)"/>
+            <text x="656" y="152.5" text-anchor="middle" font-family="var(--font-sans)" font-size="9.5" font-weight="700" fill="#ffffff">4</text>
+          </svg>
+          <figcaption>
+            <strong>Figure 6.5 (adapted from [Mnih et al., 2015], Fleuret p. 139):</strong> Evolution of estimated state value <math><mrow><mi>V</mi><mo>(</mo><msub><mi>S</mi><mi>t</mi></msub><mo>)</mo><mo>=</mo><msub><mi>max</mi><mi>a</mi></msub><mspace width="0.15em"></mspace><mi>Q</mi><mo>(</mo><msub><mi>S</mi><mi>t</mi></msub><mo>,</mo><mi>a</mi><mo>)</mo></mrow></math> across 120 frames of <em>Breakout</em>. Local spikes at <strong>(1)</strong> and <strong>(2)</strong> anticipate clearing a single brick (dropping immediately once that <math><mrow><mo>+</mo><mn>1</mn></mrow></math> point moves from future return into past score!). At <strong>(3)</strong>, value climbs as the ball aims into a narrow tunnel toward the top wall; at <strong>(4)</strong>, breaking above the top row locks in a sustained surge of future brick-clearing rewards.
+          </figcaption>
+        </figure>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 2: BELLMAN Q-LEARNING GRIDWORLD LAB -->
+        <section class="sandbox" id="rl-lab" aria-label="Interactive Bellman Q-Learning Gridworld Lab">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Bellman Backups &amp; <math><mi>ϵ</mi></math>-Greedy <math><mi>Q</mi></math>-Learning</h3>
+            <span class="sandbox__hint">Step Bellman sweeps or <math><mi>ϵ</mi></math>-greedy episodes; click any cell to inspect <math><mrow><mi>Q</mi><mo>(</mo><mi>s</mi><mo>,</mo><mi>a</mi><mo>)</mo></mrow></math></span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Bellman and Q-learning simulation actions">
+            <button type="button" class="preset-btn" id="rl-btn-sweep">Step 1 Bellman Sweep</button>
+            <button type="button" class="preset-btn" id="rl-btn-ep1">Run 1 ε-Greedy Episode</button>
+            <button type="button" class="preset-btn" id="rl-btn-ep30">Run 30 ε-Greedy Episodes</button>
+            <button type="button" class="preset-btn" id="rl-btn-reset">Reset Q(s,a) = 0</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap" style="aspect-ratio: 16 / 9.5; min-block-size: 19.5rem;">
+            <canvas id="rl-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Start State Value V(S₀)</span>
+              <span class="metric-box__value" id="rl-met-start">0.00</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Max Bellman Residual</span>
+              <span class="metric-box__value" id="rl-met-resid">10.000</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Training Progress</span>
+              <span class="metric-box__value" id="rl-met-steps">0 sweeps · 0 eps</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Selected Cell Policy</span>
+              <span class="metric-box__value" id="rl-met-cell" style="font-size: 0.84rem;">(4,0) · Flat Q=0</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Discount factor (<math><mi>γ</mi></math>)</span>
+                <span class="control-group__val" id="rl-val-gamma">0.90</span>
+              </span>
+              <input type="range" id="rl-ctrl-gamma" min="0.50" max="0.99" step="0.01" value="0.90">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Exploration rate (<math><mi>ϵ</mi></math> for episodes)</span>
+                <span class="control-group__val" id="rl-val-eps">0.20</span>
+              </span>
+              <input type="range" id="rl-ctrl-eps" min="0.00" max="1.00" step="0.05" value="0.20">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="checkpoints">Quick Intuition Checkpoints</h2>
+
+        <details class="qa-card">
+          <summary>1. Why does a denoising autoencoder trained with pixel-wise MSE colorize grayscale sunflower petals vividly, yet render grayscale cars in muddy desaturated tones?</summary>
+          <p>
+            Minimizing <math><mrow><mi>𝔼</mi><mo>[</mo><msubsup><mrow><mo>‖</mo><mi>X</mi><mo>−</mo><mi>f</mi><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>‖</mo></mrow><mn>2</mn><mn>2</mn></msubsup><mo>]</mo></mrow></math> forces the predictor toward the conditional expectation <math><mrow><msup><mi>f</mi><mo>∗</mo></msup><mo>(</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>)</mo><mo>=</mo><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo></mrow></math>. Sunflower petals have a sharply unimodal color distribution given luminance geometry (almost always yellow), so their mean equals their mode. Cars can plausibly be bright red, blue, silver, or green; averaging across disjoint modes in RGB space lands on a neutral gray-brown average that never occurs on any single vivid car.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>2. In SSD object detection, why do unmatched grid cells incur only a cross-entropy penalty (and no MSE box penalty), and how does a VGG-16 / ResNet classification backbone localize boxes it was never trained to regress?</summary>
+          <p>
+            When no ground-truth object center falls in <math><mrow><mo>(</mo><mi>s</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math>, bounding-box coordinates <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><msub><mi>y</mi><mn>1</mn></msub><mo>,</mo><msub><mi>x</mi><mn>2</mn></msub><mo>,</mo><msub><mi>y</mi><mn>2</mn></msub><mo>)</mo></mrow></math> are undefined—penalizing them would inject meaningless gradients, so unmatched slots only train the <math><mrow><mo>(</mo><mi>C</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></math>-th <code>"no object"</code> logit. Meanwhile, pre-trained convolutional backbones are translation-equivariant: intermediate feature maps already activate part detectors at the exact <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> locations where parts appear prior to global pooling, giving fine-tuned convolutional heads immediate spatial coordinates.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>3. Why does CLIP extract the last-layer embedding of an appended <code>EOS</code> token in its GPT text encoder, and why must contrastive cross-entropy be applied along both rows and columns of <math><msub><mi>l</mi><mrow><mi>m</mi><mo>,</mo><mi>n</mi></mrow></msub></math>?</summary>
+          <p>
+            Because a GPT applies a causal self-attention mask (tokens only attend to earlier indices), only the final <code>EOS</code> position has visibility over the entire caption. Symmetrizing cross-entropy across both columns (each caption selects its true image among <math><mi>N</mi></math> candidates) and rows (each image selects its true caption among <math><mi>N</mi></math> candidates) guarantees <math><mrow><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mi>n</mi></mrow></msub><mo>&gt;</mo><msub><mi>l</mi><mrow><mi>m</mi><mo>,</mo><mi>n</mi></mrow></msub></mrow></math> and <math><mrow><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mi>n</mi></mrow></msub><mo>&gt;</mo><msub><mi>l</mi><mrow><mi>n</mi><mo>,</mo><mi>m</mi></mrow></msub></mrow></math> simultaneously, preventing degenerate hub vectors and aligning both modalities onto a shared cosine metric for zero-shot retrieval.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>4. In Atari DQN, what breaks if you feed a single frame <math><msub><mi>F</mi><mi>t</mi></msub></math> instead of 4 stacked frames, or if you backpropagate gradients through <math><mover><mi>w</mi><mo>¯</mo></mover></math> inside <math><mrow><msub><mi>y</mi><mi>n</mi></msub><mo>=</mo><msub><mi>r</mi><mi>n</mi></msub><mo>+</mo><mi>γ</mi><mspace width="0.15em"></mspace><msub><mi>max</mi><mi>a</mi></msub><mspace width="0.15em"></mspace><mi>Q</mi><mo>(</mo><msubsup><mi>s</mi><mi>n</mi><mo>′</mo></msubsup><mo>,</mo><mi>a</mi><mo>;</mo><mover><mi>w</mi><mo>¯</mo></mover><mo>)</mo></mrow></math>?</summary>
+          <p>
+            A single static frame omits velocity and direction (e.g., whether the Breakout ball is rising or falling), violating the Markovian property required for the Bellman equation (6.1) to hold. Allowing gradients to flow through <math><mover><mi>w</mi><mo>¯</mo></mover></math> turns a single stochastic transition sample <math><msub><mi>y</mi><mi>n</mi></msub></math> (rather than its true expectation) into a moving target: the network can shrink <math><msup><mrow><mo>(</mo><mi>Q</mi><mo>(</mo><msub><mi>s</mi><mi>n</mi></msub><mo>,</mo><msub><mi>a</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mo>−</mo><msub><mi>y</mi><mi>n</mi></msub><mo>)</mo></mrow><mn>2</mn></msup></math> by distorting <math><mrow><mi>Q</mi><mo>(</mo><msubsup><mi>s</mi><mi>n</mi><mo>′</mo></msubsup><mo>,</mo><mi>a</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> on the highly correlated next frame, causing severe oscillation or divergence.
+          </p>
+        </details>
+
+        <nav class="chapter-nav" aria-label="Chapter pagination">
+          <a href="05-architectures.html">← Chapter 5 · Architectures</a>
+          <a href="07-synthesis.html">Next: Chapter 7 · Synthesis →</a>
+        </nav>
+
+        <footer class="site-footer">
+          <p>
+            Adapted and expanded from Chapter 6 (pp. 119–140) of <em>The Little Book of Deep Learning</em> (v1.3) by François Fleuret (<a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">official PDF</a>). Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.
+          </p>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/ch06-widgets.js" defer></script>
+</body>
+</html>

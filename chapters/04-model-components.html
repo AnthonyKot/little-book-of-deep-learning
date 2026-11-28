@@ -1,0 +1,1782 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ch. 4 Model Components — The Little Book of Deep Learning</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+  <div class="progress-bar" aria-hidden="true">
+    <div id="progress-fill" class="progress-bar__fill"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="../index.html">
+        <span>← Contents</span>
+        <span class="brand__badge">Part II · Ch. 4</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell page-shell--with-toc">
+    <aside class="sidebar-toc" aria-label="Chapter sections">
+      <p class="sidebar-toc__title">On this page</p>
+      <ul class="sidebar-toc__list">
+        <li><a href="#intro">Deep models &amp; depth</a></li>
+        <li><a href="#notion-of-layer">4.1 The notion of layer</a></li>
+        <li><a href="#linear-layers">4.2 Linear layers</a></li>
+        <li><a href="#fully-connected">↳ Fully connected &amp; init</a></li>
+        <li><a href="#convolutional-layers">↳ Convolutional layers</a></li>
+        <li><a href="#conv-lab">Interactive: 1D Conv Geometry</a></li>
+        <li><a href="#transposed-conv">↳ Receptive field &amp; transposed</a></li>
+        <li><a href="#activation-functions">4.3 Activation functions</a></li>
+        <li><a href="#act-lab">Interactive: Activations &amp; ∂σ</a></li>
+        <li><a href="#pooling">4.4 Pooling</a></li>
+        <li><a href="#dropout">4.5 Dropout &amp; 2D channels</a></li>
+        <li><a href="#normalizing-layers">4.6 Normalizing layers</a></li>
+        <li><a href="#skip-connections">4.7 Skip connections</a></li>
+        <li><a href="#attention-layers">4.8 Attention layers</a></li>
+        <li><a href="#att-lab">Interactive: Scaled Attention</a></li>
+        <li><a href="#multi-head-attention">↳ Multi-Head Attention</a></li>
+        <li><a href="#token-embedding">4.9 Token embedding</a></li>
+        <li><a href="#positional-encoding">4.10 Positional encoding</a></li>
+        <li><a href="#checkpoints">Intuition checkpoints</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <article class="prose">
+        <div class="chapter-kicker">Part II: Deep Models · Chapter 4 (Fleuret pp. 59–100)</div>
+        <h1>Model Components</h1>
+        <p class="chapter-Lead">
+          Strip away the mystique and a deep neural network is nothing more than a large tensorial computation that decomposes into elementary operations from linear algebra and real analysis. What makes modern architectures both expressive and trainable is a curated vocabulary of high-level modules—<strong>layers</strong>—engineered so gradients survive across tens or hundreds of sequential steps.
+        </p>
+
+        <section class="calibration-card" aria-label="Chapter adaptation summary">
+          <div class="calibration-card__header">
+            <span>Full-Depth Edition · Chapter 4</span>
+            <span class="calibration-pill">All 10 Sections + Geometric &amp; Variance Derivations</span>
+          </div>
+          <div class="calibration-card__grid">
+            <div>
+              <strong>Complete Book Coverage:</strong> Layer depiction grammar (§4.1), affine fully connected &amp; 1D/2D/transposed convolutions (§4.2), ReLU/Tanh/Leaky ReLU/GELU (§4.3), max &amp; average pooling (§4.4), 1D/2D &amp; MC dropout (§4.5), BatchNorm vs. LayerNorm (§4.6), skip &amp; residual connections (§4.7), masked scaled dot-product &amp; Multi-Head Attention (§4.8), token embeddings (§4.9), and sinusoidal positional encodings (§4.10).
+            </div>
+            <div>
+              <strong>Widened Explanations:</strong> Explicit Glorot variance-preservation proof (<math><mrow><mtext>Var</mtext><mo>(</mo><msub><mi>W</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>)</mo><mo>∝</mo><mn>1</mn><mo>/</mo><mi>D</mi></mrow></math>), exact padded/dilated convolution output sizing, residual Jacobian highway (<math><mrow><mi>I</mi><mo>+</mo><msub><mi>J</mi><mi>f</mi></msub></mrow></math>), dot-product <math><mrow><mn>1</mn><mo>/</mo><msqrt><msup><mi>D</mi><mtext>QK</mtext></msup></msqrt></mrow></math> scaling derivation, and relative-shift linear transformations of sinusoidal clocks.
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="intro">Engineering Modules Against the Vanishing Gradient</h2>
+        <p>
+          Over the past three decades, deep learning has converged on a surprisingly compact set of reusable building blocks, each carrying a crisp mathematical and structural semantic: projecting features locally, detecting motifs invariantly across space, rectifying signals non-linearly, normalizing internal distributions, routing information globally across distant positions, and mapping discrete symbols into continuous geometry.
+        </p>
+        <p>
+          Both empirical scaling experiments and approximation theory (§3.5) show that deeper models—long compositions of many mappings—achieve far greater representational efficiency than wide, shallow ones. Yet as we saw when analyzing backpropagation in §3.4, naïve compositions of dozens of operators suffer acutely from the <strong>vanishing or exploding gradient problem</strong>: multiplying many layer Jacobians together causes gradient norms to shrink or blow up exponentially with depth. Rather than inventing exotic second-order optimizers to rescue poorly conditioned networks, the decisive breakthrough of modern deep learning was to <strong>engineer the model components themselves</strong>—through variance-scaled initialization, non-saturating rectifiers, normalization layers, and residual highways—so that standard first-order stochastic gradient descent succeeds effortlessly.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="notion-of-layer">4.1 The Notion of Layer</h2>
+        <p>
+          We call <strong>layers</strong> the standard, compounded tensor operations that the community has designed and empirically validated as both domain-generic and hardware-efficient. Most layers encapsulate their own <strong>trainable parameters</strong> (weights and biases updated by gradient descent), though many essential layers—such as activation functions, pooling, and dropout—are strictly parameterless transformations governed solely by hyper-parameters or fixed formulas.
+        </p>
+        <p>
+          Layers provide the natural level of abstraction for reasoning about and communicating large architectures. Although the word "layer" is a historical holdover from simple sequential multi-layer neural networks—where data marched strictly through a single stack <math><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>D</mi><mo>)</mo></mrow></msup><mo>∘</mo><mo>⋯</mo><mo>∘</mo><msup><mi>f</mi><mrow><mo>(</mo><mn>1</mn><mo>)</mo></mrow></msup></mrow></math>—modern deep models routinely form general <strong>directed acyclic graphs (DAGs)</strong> of modules, branching into multiple parallel pathways that split, transform at different scales or subspaces, and recombine downstream.
+        </p>
+
+        <h3>Architectural Depiction Convention</h3>
+        <p>
+          Throughout Part II and Part III, Fleuret uses a concise visual grammar to depict complex neural architectures without drowning in tensor indices. Understanding its six rules makes every blueprint in Chapters 4 and 5—from ResNet-50 to GPT and Vision Transformers—immediately legible:
+        </p>
+
+        <div class="arch-diagram" aria-label="Fleuret architectural depiction convention">
+          <div class="arch-stack">
+            <div class="arch-row">
+              <div class="arch-left-note">Output tensor</div>
+              <div style="text-align: center; font-family: var(--font-math); font-size: 1.05rem;"><math><mi>Y</mi></math></div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow">↑</div>
+            <div class="arch-row">
+              <div class="arch-left-note">Parameterless op</div>
+              <div class="arch-box arch-box--op">g</div>
+              <div class="arch-right-note"><span class="arch-param">n=4</span> ··· 4 × 4</div>
+            </div>
+            <div class="arch-arrow">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">Serial replication<br>(distinct weights!)</div>
+              <div class="arch-repeat">
+                <div class="arch-box arch-box--trainable" style="inline-size: 100%; padding-block: 0.7rem;">f</div>
+                <span class="arch-repeat__badge">×K</span>
+              </div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">Input tensor</div>
+              <div style="text-align: center; font-family: var(--font-math); font-size: 1.05rem;"><math><mi>X</mi></math></div>
+              <div class="arch-right-note">··· 32 × 32</div>
+            </div>
+          </div>
+          <div class="arch-diagram__caption">
+            <strong>Architectural diagram grammar (Fleuret p. 61):</strong> Data flows upward from <math><mi>X</mi></math> to <math><mi>Y</mi></math>. Here <math><mi>X</mi></math> (of spatial size <math><mrow><mn>32</mn><mo>×</mo><mn>32</mn></mrow></math>) traverses <math><mi>K</mi></math> distinct trainable layers of type <math><mi>f</mi></math> in series, followed by a parameterless operator <math><mi>g</mi></math> configured with non-default hyper-parameter <span class="arch-param">n=4</span>, producing a <math><mrow><mn>4</mn><mo>×</mo><mn>4</mn></mrow></math> output <math><mi>Y</mi></math>.
+          </div>
+        </div>
+
+        <ul>
+          <li><strong>Boxes represent operators / layers:</strong> Signals flow upward along vertical connecting lines unless arrows indicate otherwise.</li>
+          <li><strong>Darker / tinted shading indicates trainable parameters:</strong> Tinted boxes (such as <code>f</code> above, <code>fully-conn</code>, <code>conv-2d</code>, <code>batchnorm</code>, or <code>mha</code>) embed weights optimized by gradient descent; lighter neutral boxes (such as <code>g</code>, <code>relu</code>, <code>maxpool</code>, or <code>dropout</code>) have no trainable weights.</li>
+          <li><strong>Blue annotations on the right specify non-default hyper-parameters:</strong> Whenever a hyper-parameter departs from its standard default (for instance <span class="arch-param" style="font-family: var(--font-mono); font-size: 0.88em;">n=4</span> above, or <span class="arch-param" style="font-family: var(--font-mono); font-size: 0.88em;">k=3 s=2 p=1</span> on a convolution), it is written in blue beside the box.</li>
+          <li><strong>Dashed outer frames with <math><mrow><mo>×</mo><mi>K</mi></mrow></math> denote serial replication without weight sharing:</strong> A group of layers enclosed in a dashed box labeled <math><mrow><mo>×</mo><mi>K</mi></mrow></math> is repeated <math><mi>K</mi></math> times sequentially, and <em>each replica owns an independent set of trainable parameters</em> (if any).</li>
+          <li><strong>Output dimensions appear on the right when shapes change:</strong> Dotted leader lines annotate tensor dimensions (e.g., <math><mrow><mn>32</mn><mo>×</mo><mn>32</mn><mo>→</mo><mn>4</mn><mo>×</mo><mn>4</mn></mrow></math>) whenever an operator alters the shape of its input.</li>
+          <li><strong>Box height reflects internal complexity:</strong> Compound macro-layers with rich internal sub-graphs (such as residual blocks or Multi-Head Attention modules) are drawn taller than elementary operations.</li>
+        </ul>
+
+        <!-- ============================================================ -->
+        <h2 id="linear-layers">4.2 Linear Layers</h2>
+        <p>
+          Measured in both floating-point operations (FLOPs) and trainable parameter count, <strong>linear layers</strong> carry the overwhelming majority of the workload in virtually every deep model. That dominance is no accident: matrix multiplication sits atop half a century of intense algorithmic refinement (BLAS, cache-tiled GEMM kernels) and dedicated silicon (GPU Tensor Cores and TPU systolic arrays, §2.1).
+        </p>
+        <div class="callout callout--sharpen">
+          <p class="callout__title">Terminology Note: "Linear" in Deep Learning Really Means Affine</p>
+          <p>
+            In strict linear algebra, a map <math><mi>L</mi></math> is linear only if <math><mrow><mi>L</mi><mo>(</mo><mn>0</mn><mo>)</mo><mo>=</mo><mn>0</mn></mrow></math> and <math><mrow><mi>L</mi><mo>(</mo><mi>α</mi><mi>u</mi><mo>+</mo><mi>β</mi><mi>v</mi><mo>)</mo><mo>=</mo><mi>α</mi><mi>L</mi><mo>(</mo><mi>u</mi><mo>)</mo><mo>+</mo><mi>β</mi><mi>L</mi><mo>(</mo><mi>v</mi><mo>)</mo></mrow></math>. In deep learning parlance (and framework APIs like PyTorch's <code>nn.Linear</code>), the term "linear layer" refers slightly improperly to an <strong>affine operation</strong>: the sum of a linear transformation <math><mrow><mi>W</mi><mi>x</mi></mrow></math> and a constant translation vector <math><mi>b</mi></math> called the <strong>bias</strong>. Geometrically, the bias shifts hyperplanes away from the origin so activation thresholds do not have to pass through zero.
+          </p>
+        </div>
+
+        <h3 id="fully-connected">Fully Connected Layers</h3>
+        <p>
+          The most fundamental linear module is the <strong>fully connected layer</strong> (also called a <em>dense</em> or <em>MLP</em> layer). Its hyper-parameters are the input feature dimension <math><mi>D</mi></math> and output feature dimension <math><msup><mi>D</mi><mo>′</mo></msup></math>, and its trainable parameters consist of a <strong>weight matrix</strong> <math><mrow><mi>W</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mi>D</mi></mrow></msup></mrow></math> and a <strong>bias vector</strong> <math><mrow><mi>b</mi><mo>∈</mo><msup><mi>ℝ</mi><msup><mi>D</mi><mo>′</mo></msup></msup></mrow></math>—a total of <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mi>D</mi><mo>+</mo><msup><mi>D</mi><mo>′</mo></msup><mo>=</mo><msup><mi>D</mi><mo>′</mo></msup><mo>(</mo><mi>D</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></math> scalars.
+        </p>
+        <p>
+          Crucially, modern frameworks generalize this vector-to-vector map seamlessly to arbitrary leading tensor axes, treating all dimensions preceding the final feature axis as batch or structural indices over which the exact same affine map broadcasts in parallel. Given an input tensor <math><mi>X</mi></math> of shape <math><mrow><msub><mi>D</mi><mn>1</mn></msub><mo>×</mo><mo>⋯</mo><mo>×</mo><msub><mi>D</mi><mi>K</mi></msub><mo>×</mo><mi>D</mi></mrow></math>, a fully connected layer produces an output tensor <math><mi>Y</mi></math> of shape <math><mrow><msub><mi>D</mi><mn>1</mn></msub><mo>×</mo><mo>⋯</mo><mo>×</mo><msub><mi>D</mi><mi>K</mi></msub><mo>×</mo><msup><mi>D</mi><mo>′</mo></msup></mrow></math> defined element-wise across index tuples by:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mo>∀</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>d</mi><mi>K</mi></msub><mo>,</mo><mspace width="1.2em"></mspace>
+            <mi>Y</mi><mo>[</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>d</mi><mi>K</mi></msub><mo>]</mo>
+            <mo>=</mo>
+            <mi>W</mi><mspace width="0.15em"></mspace><mi>X</mi><mo>[</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>d</mi><mi>K</mi></msub><mo>]</mo>
+            <mo>+</mo>
+            <mi>b</mi><mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          For instance, feeding a batch of <math><mi>B</mi></math> token sequences of length <math><mi>T</mi></math> and embedding width <math><mi>D</mi></math> (<math><mrow><mi>X</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>B</mi><mo>×</mo><mi>T</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math>) applies <math><mrow><mi>x</mi><mo>↦</mo><mi>W</mi><mi>x</mi><mo>+</mo><mi>b</mi></mrow></math> independently to every single <math><mi>D</mi></math>-dimensional token vector <math><mrow><mi>X</mi><mo>[</mo><mi>b</mi><mo>,</mo><mi>t</mi><mo>]</mo></mrow></math> via a single batched matrix multiply.
+        </p>
+
+        <h4>Dual Geometric Intuitions: Coordinate Transformations vs. Query–Key Matching</h4>
+        <p>
+          At first glance, an affine map <math><mrow><mi>W</mi><mi>x</mi><mo>+</mo><mi>b</mi></mrow></math> might seem restricted to elementary rigid or linear geometry—rotations, reflections, axis scalings, shears, and translations. In high dimensions, however, rectangular matrices unlock two much richer operational roles:
+        </p>
+        <ol>
+          <li><strong>Subspace Projection &amp; Signal Filtering:</strong> When <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>&lt;</mo><mi>D</mi></mrow></math>, <math><mi>W</mi></math> projects high-dimensional vectors onto an informative lower-dimensional subspace while annihilating orthogonal noise directions (its nullspace has dimension at least <math><mrow><mi>D</mi><mo>−</mo><msup><mi>D</mi><mo>′</mo></msup></mrow></math>). Conversely, when <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>&gt;</mo><mi>D</mi></mrow></math>, <math><mi>W</mi></math> lifts representations into a wider ambient space where tangled manifolds become easier to separate with subsequent non-linearities.</li>
+          <li><strong>Template Bank / Query–Key Similarity Matching:</strong> Write out the <math><mi>i</mi></math>-th row of <math><mi>W</mi></math> as a vector <math><mrow><msub><mi>w</mi><mi>i</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math>. Then the <math><mi>i</mi></math>-th output coordinate is <math><mrow><msub><mi>y</mi><mi>i</mi></msub><mo>=</mo><msub><mi>w</mi><mi>i</mi></msub><mo>⋅</mo><mi>x</mi><mo>+</mo><msub><mi>b</mi><mi>i</mi></msub></mrow></math>. Because the Euclidean dot product <math><mrow><msub><mi>w</mi><mi>i</mi></msub><mo>⋅</mo><mi>x</mi><mo>=</mo><mo>‖</mo><msub><mi>w</mi><mi>i</mi></msub><mo>‖</mo><mo>‖</mo><mi>x</mi><mo>‖</mo><mi>cos</mi><msub><mi>θ</mi><mi>i</mi></msub></mrow></math> measures directional alignment, <strong>a matrix-vector product computes <math><msup><mi>D</mi><mo>′</mo></msup></math> parallel similarity scores between an input "query" vector <math><mi>x</mi></math> and <math><msup><mi>D</mi><mo>′</mo></msup></math> learned "key" prototypes stored in the rows of <math><mi>W</mi></math></strong>! This exact perspective bridges static linear layers directly to dynamic attention layers in §4.8.</li>
+        </ol>
+
+        <h4>Random Parameter Initialization &amp; Variance Preservation</h4>
+        <p>
+          Recall from §3.3 that gradient descent begins from a random parameter state <math><msub><mi>w</mi><mn>0</mn></msub></math>. Why not initialize every entry <math><msub><mi>W</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></math> from a standard normal <math><mrow><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow></math>, or set them all to zero? Setting <math><mrow><mi>W</mi><mo>=</mo><mn>0</mn></mrow></math> would make every output neuron compute the exact same value and receive identical gradients forever (the symmetry trap). Conversely, drawing <math><mrow><msub><mi>W</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow></math> triggers immediate numerical catastrophe in deep networks [Glorot and Bengio, 2010], as a two-line variance calculation reveals.
+        </p>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Derivation: Why Weight Variance Must Scale as <math><mrow><mn>1</mn><mo>/</mo><mi>D</mi></mrow></math> (Glorot &amp; Bengio, 2010)</p>
+          <p>
+            Consider a single linear layer <math><mrow><msub><mi>y</mi><mi>i</mi></msub><mo>=</mo><msubsup><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>D</mi></msubsup><msub><mi>W</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><msub><mi>x</mi><mi>j</mi></msub></mrow></math> (with <math><mrow><mi>b</mi><mo>=</mo><mn>0</mn></mrow></math> at initialization). Assume the inputs <math><msub><mi>x</mi><mi>j</mi></msub></math> have zero mean and variance <math><msubsup><mi>σ</mi><mi>x</mi><mn>2</mn></msubsup></math>, and the weights <math><msub><mi>W</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></math> are drawn independently with zero mean and variance <math><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup></math>, independent of <math><mi>x</mi></math>. Because all cross-terms vanish in expectation (<math><mrow><mi>𝔼</mi><mo>[</mo><msub><mi>W</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><msub><mi>x</mi><mi>j</mi></msub><mo>]</mo><mo>=</mo><mn>0</mn></mrow></math>), the variance of each output coordinate is the sum of <math><mi>D</mi></math> identical variances:
+          </p>
+          <math display="block">
+            <mrow>
+              <mtext>Var</mtext><mo>(</mo><msub><mi>y</mi><mi>i</mi></msub><mo>)</mo>
+              <mo>=</mo>
+              <munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>D</mi></munderover>
+              <mtext>Var</mtext><mo>(</mo><msub><mi>W</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><msub><mi>x</mi><mi>j</mi></msub><mo>)</mo>
+              <mo>=</mo>
+              <munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>D</mi></munderover>
+              <mi>𝔼</mi><mo>[</mo><msubsup><mi>W</mi><mrow><mi>i</mi><mi>j</mi></mrow><mn>2</mn></msubsup><mo>]</mo><mspace width="0.15em"></mspace><mi>𝔼</mi><mo>[</mo><msubsup><mi>x</mi><mi>j</mi><mn>2</mn></msubsup><mo>]</mo>
+              <mo>=</mo>
+              <mi>D</mi><mspace width="0.15em"></mspace><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup><mspace width="0.15em"></mspace><msubsup><mi>σ</mi><mi>x</mi><mn>2</mn></msubsup><mo>.</mo>
+            </mrow>
+          </math>
+          <p>
+            After <math><mi>L</mi></math> stacked layers of width <math><mi>D</mi></math>, activation variance scales as <math><mrow><msup><mrow><mo>(</mo><mi>D</mi><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup><mo>)</mo></mrow><mi>L</mi></msup><msubsup><mi>σ</mi><mi>x</mi><mn>2</mn></msubsup></mrow></math>! If <math><mrow><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup><mo>=</mo><mn>1</mn></mrow></math> and <math><mrow><mi>D</mi><mo>=</mo><mn>1024</mn></mrow></math>, just 10 layers multiply variance by <math><mrow><msup><mn>1024</mn><mn>10</mn></msup><mo>≈</mo><msup><mn>10</mn><mn>30</mn></msup></mrow></math> (overflowing <code>FP16</code>/<code>FP32</code>), while <math><mrow><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup><mo>=</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>4</mn></mrow></msup></mrow></math> shrinks variance by <math><msup><mn>0.1</mn><mn>10</mn></msup></math> to zero! Symmetrically, during the backward pass <math><mrow><msub><mo>∇</mo><mi>x</mi></msub><mi>ℓ</mi><mo>=</mo><msup><mi>W</mi><mo>⊤</mo></msup><msub><mo>∇</mo><mi>y</mi></msub><mi>ℓ</mi></mrow></math> sums over <math><msup><mi>D</mi><mo>′</mo></msup></math> output units, giving <math><mrow><mtext>Var</mtext><mo>(</mo><msub><mo>∇</mo><mrow><msub><mi>x</mi><mi>j</mi></msub></mrow></msub><mi>ℓ</mi><mo>)</mo><mo>=</mo><msup><mi>D</mi><mo>′</mo></msup><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup><mtext>Var</mtext><mo>(</mo><msub><mo>∇</mo><mrow><msub><mi>y</mi><mi>i</mi></msub></mrow></msub><mi>ℓ</mi><mo>)</mo></mrow></math>.
+          </p>
+          <p>
+            To keep activation variance constant forward (<math><mrow><mi>D</mi><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup><mo>=</mo><mn>1</mn></mrow></math>) and gradient variance constant backward (<math><mrow><msup><mi>D</mi><mo>′</mo></msup><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup><mo>=</mo><mn>1</mn></mrow></math>), <strong>Xavier / Glorot initialization</strong> compromises with <math><mrow><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup><mo>=</mo><mfrac><mn>2</mn><mrow><mi>D</mi><mo>+</mo><msup><mi>D</mi><mo>′</mo></msup></mrow></mfrac></mrow></math> (and <strong>Kaiming / He initialization</strong> uses <math><mrow><msubsup><mi>σ</mi><mi>W</mi><mn>2</mn></msubsup><mo>=</mo><mfrac><mn>2</mn><mi>D</mi></mfrac></mrow></math> when a ReLU zeros out half the variance). Deep learning frameworks apply this <math><mrow><mi>O</mi><mo>(</mo><mn>1</mn><mo>/</mo><msqrt><mi>D</mi></msqrt><mo>)</mo></mrow></math> standard-deviation scaling automatically whenever a linear or convolutional layer is instantiated.
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h3 id="convolutional-layers">Convolutional Layers</h3>
+        <p>
+          In principle, any tensor <math><mi>X</mi></math> can be flattened into a 1D vector and fed into a fully connected layer. In practice, doing so on high-dimensional spatial or temporal signals fails catastrophically for two independent reasons:
+        </p>
+        <ol>
+          <li><strong>Combinatorial explosion of parameters and FLOPs:</strong> Because a fully connected layer allocates a dedicated weight linking every input scalar to every output scalar, its cost scales with the <em>product</em> <math><mrow><msub><mi>D</mi><mtext>in</mtext></msub><mo>×</mo><msub><mi>D</mi><mtext>out</mtext></msub></mrow></math>. Suppose we map a modest <math><mrow><mn>256</mn><mo>×</mo><mn>256</mn></mrow></math> RGB image (<math><mrow><mn>3</mn><mo>×</mo><mn>256</mn><mo>×</mo><mn>256</mn><mo>=</mo><mn>196,608</mn></mrow></math> scalars) to a representation of the exact same size. A single fully connected layer would require <math><mrow><msup><mn>196,608</mn><mn>2</mn></msup><mo>≈</mo><mn>3.87</mn><mo>×</mo><msup><mn>10</mn><mn>10</mn></msup><mo>≈</mo><mn>4</mn><mo>×</mo><msup><mn>10</mn><mn>10</mn></msup></mrow></math> parameters and multiplications—roughly 155 GB in FP32 for <em>one layer</em>!</li>
+          <li><strong>Wrong statistical inductive bias:</strong> Natural signals are not arbitrary bags of coordinates. Audio waveforms and images exhibit strong <strong>short-term local correlations</strong> (nearby pixels belong to the same surface or edge) and <strong>statistical stationarity</strong> under translation, scaling, and symmetries (an eye or a vertical edge obeys the same pixel statistics in the top-left corner as in the bottom-right). A fully connected layer completely ignores spatial topology—permuting all pixels of every image with a fixed random shuffle would not change a fully connected network's behavior at all!</li>
+        </ol>
+
+        <p>
+          <strong>Convolutional layers</strong> exploit locality and stationarity directly: they remain strictly affine operators, but they inspect only small local neighborhoods and <strong>share the exact same affine operator across every location in the signal</strong>.
+        </p>
+
+        <h4>1D and 2D Convolutions, Filters, and Translation Equivariance</h4>
+        <p>
+          A <strong>1D convolution</strong> is specified by three primary hyper-parameters—its <strong>kernel size</strong> <math><mi>K</mi></math>, number of <strong>input channels</strong> <math><mi>D</mi></math>, and number of <strong>output channels</strong> <math><msup><mi>D</mi><mo>′</mo></msup></math>—together with the trainable parameters <math><mi>w</mi></math> of a local affine map:
+        </p>
+        <math display="block">
+          <mrow>
+            <mi>ϕ</mi><mo>(</mo><mo>⋅</mo><mo>;</mo><mi>w</mi><mo>)</mo><mo>:</mo><msup><mi>ℝ</mi><mrow><mi>D</mi><mo>×</mo><mi>K</mi></mrow></msup><mo>→</mo><msup><mi>ℝ</mi><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mn>1</mn></mrow></msup><mo>.</mo>
+          </mrow>
+        </math>
+        <p>
+          Given any 1D sequence tensor <math><mi>X</mi></math> of shape <math><mrow><mi>D</mi><mo>×</mo><mi>T</mi></mrow></math> (with <math><mrow><mi>T</mi><mo>≥</mo><mi>K</mi></mrow></math>), the layer slides a window of width <math><mi>K</mi></math> along the temporal axis, applies <math><mrow><mi>ϕ</mi><mo>(</mo><mo>⋅</mo><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> to every contiguous <math><mrow><mi>D</mi><mo>×</mo><mi>K</mi></mrow></math> slice, and writes the resulting <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mn>1</mn></mrow></math> vectors side by side into an output tensor <math><mi>Y</mi></math> of shape <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mo>(</mo><mi>T</mi><mo>−</mo><mi>K</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></math>. Notice that because <math><mi>T</mi></math> plays no role in parameterizing <math><mi>ϕ</mi></math>, <em>the exact same convolutional layer can process inputs of arbitrary duration <math><mi>T</mi></math></em>!
+        </p>
+        <p>
+          A <strong>2D convolution</strong> generalizes this identically to two spatial axes: given a <math><mrow><mi>K</mi><mo>×</mo><mi>L</mi></mrow></math> kernel and an input tensor <math><mi>X</mi></math> of shape <math><mrow><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>, it applies a shared local affine map <math><mrow><mi>ϕ</mi><mo>(</mo><mo>⋅</mo><mo>;</mo><mi>w</mi><mo>)</mo><mo>:</mo><msup><mi>ℝ</mi><mrow><mi>D</mi><mo>×</mo><mi>K</mi><mo>×</mo><mi>L</mi></mrow></msup><mo>→</mo><msup><mi>ℝ</mi><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mn>1</mn><mo>×</mo><mn>1</mn></mrow></msup></mrow></math> to every <math><mrow><mi>D</mi><mo>×</mo><mi>K</mi><mo>×</mo><mi>L</mi></mrow></math> sub-tensor, yielding <math><mrow><mi>Y</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mo>(</mo><mi>H</mi><mo>−</mo><mi>K</mi><mo>+</mo><mn>1</mn><mo>)</mo><mo>×</mo><mo>(</mo><mi>W</mi><mo>−</mo><mi>L</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></msup></mrow></math>. In both 1D and 2D, the trainable weights of <math><mi>ϕ</mi></math> decompose into <strong><math><msup><mi>D</mi><mo>′</mo></msup></math> filters</strong> (each of shape <math><mrow><mi>D</mi><mo>×</mo><mi>K</mi></mrow></math> or <math><mrow><mi>D</mi><mo>×</mo><mi>K</mi><mo>×</mo><mi>L</mi></mrow></math>—spanning <em>all</em> <math><mi>D</mi></math> input channels simultaneously!) plus a <strong>bias vector</strong> of dimension <math><msup><mi>D</mi><mo>′</mo></msup></math>. On our earlier <math><mrow><mn>3</mn><mo>×</mo><mn>256</mn><mo>×</mo><mn>256</mn><mo>→</mo><mn>3</mn><mo>×</mo><mn>256</mn><mo>×</mo><mn>256</mn></mrow></math> RGB example, a <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> convolution needs just <math><mrow><mn>3</mn><mo>×</mo><mo>(</mo><mn>3</mn><mo>×</mo><mn>3</mn><mo>×</mo><mn>3</mn><mo>+</mo><mn>1</mn><mo>)</mo><mo>=</mo><mn>84</mn></mrow></math> parameters instead of <math><mrow><mn>4</mn><mo>×</mo><msup><mn>10</mn><mn>10</mn></msup></mrow></math>!
+        </p>
+
+        <figure class="figure-card" id="fig-conv-1d-2d">
+          <svg viewBox="0 0 760 310" role="img" aria-label="1D and 2D convolution versus transposed convolution">
+            <defs>
+              <marker id="arr-muted" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--text-muted)"/>
+              </marker>
+            </defs>
+
+            <!-- LEFT PANEL: 1D Convolution -->
+            <text x="180" y="22" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">1D Convolution (Analysis: D×K → D′×1)</text>
+
+            <!-- Step t=0 -->
+            <text x="24" y="68" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Y</text>
+            <!-- Y grid 3x7 -->
+            <g transform="translate(45, 42)">
+              <rect x="0" y="0" width="18" height="39" fill="var(--accent-warm)" opacity="0.88"/>
+              <rect x="0" y="0" width="126" height="39" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="39" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="39" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="39" stroke="var(--border-strong)"/>
+              <line x1="72" y1="0" x2="72" y2="39" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="39" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="39" stroke="var(--border-strong)"/>
+              <line x1="0" y1="13" x2="126" y2="13" stroke="var(--border-strong)"/>
+              <line x1="0" y1="26" x2="126" y2="26" stroke="var(--border-strong)"/>
+            </g>
+            <!-- phi box -->
+            <line x1="63" y1="126" x2="54" y2="85" stroke="var(--text-muted)" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+            <rect x="40" y="94" width="36" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="58" y="109" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">ϕ</text>
+            <!-- X grid 3x10 -->
+            <text x="24" y="148" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">X</text>
+            <g transform="translate(45, 126)">
+              <rect x="0" y="0" width="72" height="39" fill="var(--accent)" opacity="0.72"/>
+              <rect x="0" y="0" width="180" height="39" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="39" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="39" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="39" stroke="var(--border-strong)"/>
+              <line x1="72" y1="0" x2="72" y2="39" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="39" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="39" stroke="var(--border-strong)"/>
+              <line x1="126" y1="0" x2="126" y2="39" stroke="var(--border-strong)"/>
+              <line x1="144" y1="0" x2="144" y2="39" stroke="var(--border-strong)"/>
+              <line x1="162" y1="0" x2="162" y2="39" stroke="var(--border-strong)"/>
+              <line x1="0" y1="13" x2="180" y2="13" stroke="var(--border-strong)"/>
+              <line x1="0" y1="26" x2="180" y2="26" stroke="var(--border-strong)"/>
+            </g>
+
+            <!-- Step t=1 shifted -->
+            <text x="24" y="213" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Y</text>
+            <g transform="translate(45, 188)">
+              <rect x="18" y="0" width="18" height="39" fill="var(--accent-warm)" opacity="0.88"/>
+              <rect x="0" y="0" width="126" height="39" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="39" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="39" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="39" stroke="var(--border-strong)"/>
+              <line x1="72" y1="0" x2="72" y2="39" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="39" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="39" stroke="var(--border-strong)"/>
+              <line x1="0" y1="13" x2="126" y2="13" stroke="var(--border-strong)"/>
+              <line x1="0" y1="26" x2="126" y2="26" stroke="var(--border-strong)"/>
+            </g>
+            <line x1="81" y1="264" x2="72" y2="231" stroke="var(--text-muted)" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+            <rect x="58" y="236" width="36" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="76" y="251" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">ϕ</text>
+            <text x="24" y="286" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">X</text>
+            <g transform="translate(45, 264)">
+              <rect x="18" y="0" width="72" height="39" fill="var(--accent)" opacity="0.72"/>
+              <rect x="0" y="0" width="180" height="39" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="39" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="39" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="39" stroke="var(--border-strong)"/>
+              <line x1="72" y1="0" x2="72" y2="39" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="39" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="39" stroke="var(--border-strong)"/>
+              <line x1="126" y1="0" x2="126" y2="39" stroke="var(--border-strong)"/>
+              <line x1="144" y1="0" x2="144" y2="39" stroke="var(--border-strong)"/>
+              <line x1="162" y1="0" x2="162" y2="39" stroke="var(--border-strong)"/>
+              <line x1="0" y1="13" x2="180" y2="13" stroke="var(--border-strong)"/>
+              <line x1="0" y1="26" x2="180" y2="26" stroke="var(--border-strong)"/>
+            </g>
+
+            <!-- Divider -->
+            <line x1="372" y1="14" x2="372" y2="300" stroke="var(--border-subtle)" stroke-dasharray="4 4"/>
+
+            <!-- RIGHT PANEL: 1D Transposed Convolution -->
+            <text x="565" y="22" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">1D Transposed Conv (Synthesis: D×1 → D′×K, summed)</text>
+
+            <!-- Step t=0 -->
+            <text x="404" y="68" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Y</text>
+            <g transform="translate(425, 42)">
+              <rect x="0" y="0" width="72" height="39" fill="var(--accent-warm)" opacity="0.88"/>
+              <rect x="0" y="0" width="180" height="39" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="39" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="39" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="39" stroke="var(--border-strong)"/>
+              <line x1="72" y1="0" x2="72" y2="39" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="39" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="39" stroke="var(--border-strong)"/>
+              <line x1="126" y1="0" x2="126" y2="39" stroke="var(--border-strong)"/>
+              <line x1="144" y1="0" x2="144" y2="39" stroke="var(--border-strong)"/>
+              <line x1="162" y1="0" x2="162" y2="39" stroke="var(--border-strong)"/>
+              <line x1="0" y1="13" x2="180" y2="13" stroke="var(--border-strong)"/>
+              <line x1="0" y1="26" x2="180" y2="26" stroke="var(--border-strong)"/>
+            </g>
+            <line x1="434" y1="126" x2="452" y2="85" stroke="var(--text-muted)" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+            <rect x="425" y="94" width="36" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="443" y="109" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">ψ</text>
+            <text x="404" y="148" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">X</text>
+            <g transform="translate(425, 126)">
+              <rect x="0" y="0" width="18" height="39" fill="var(--accent)" opacity="0.72"/>
+              <rect x="0" y="0" width="126" height="39" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="39" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="39" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="39" stroke="var(--border-strong)"/>
+              <line x1="72" y1="0" x2="72" y2="39" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="39" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="39" stroke="var(--border-strong)"/>
+              <line x1="0" y1="13" x2="126" y2="13" stroke="var(--border-strong)"/>
+              <line x1="0" y1="26" x2="126" y2="26" stroke="var(--border-strong)"/>
+            </g>
+
+            <!-- Step t=1 shifted & summed -->
+            <text x="404" y="213" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Y</text>
+            <g transform="translate(425, 188)">
+              <!-- Overlap highlight -->
+              <rect x="0" y="0" width="18" height="39" fill="var(--accent-warm)" opacity="0.28"/>
+              <rect x="18" y="0" width="54" height="39" fill="var(--accent-warm)" opacity="0.95"/>
+              <rect x="72" y="0" width="18" height="39" fill="var(--accent-warm)" opacity="0.75"/>
+              <rect x="0" y="0" width="180" height="39" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="39" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="39" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="39" stroke="var(--border-strong)"/>
+              <line x1="72" y1="0" x2="72" y2="39" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="39" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="39" stroke="var(--border-strong)"/>
+              <line x1="126" y1="0" x2="126" y2="39" stroke="var(--border-strong)"/>
+              <line x1="144" y1="0" x2="144" y2="39" stroke="var(--border-strong)"/>
+              <line x1="162" y1="0" x2="162" y2="39" stroke="var(--border-strong)"/>
+              <line x1="0" y1="13" x2="180" y2="13" stroke="var(--border-strong)"/>
+              <line x1="0" y1="26" x2="180" y2="26" stroke="var(--border-strong)"/>
+            </g>
+            <text x="615" y="212" font-family="var(--font-sans)" font-size="11" fill="var(--accent-warm)" font-weight="600">← overlap summed!</text>
+            <line x1="452" y1="264" x2="470" y2="231" stroke="var(--text-muted)" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+            <rect x="443" y="236" width="36" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="461" y="251" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">ψ</text>
+            <text x="404" y="286" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">X</text>
+            <g transform="translate(425, 264)">
+              <rect x="18" y="0" width="18" height="39" fill="var(--accent)" opacity="0.72"/>
+              <rect x="0" y="0" width="126" height="39" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="39" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="39" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="39" stroke="var(--border-strong)"/>
+              <line x1="72" y1="0" x2="72" y2="39" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="39" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="39" stroke="var(--border-strong)"/>
+              <line x1="0" y1="13" x2="126" y2="13" stroke="var(--border-strong)"/>
+              <line x1="0" y1="26" x2="126" y2="26" stroke="var(--border-strong)"/>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figures 4.1 &amp; 4.2 (Fleuret pp. 65–66):</strong> <em>Left:</em> Standard convolution applies the same local affine map <math><mrow><mi>ϕ</mi><mo>(</mo><mo>⋅</mo><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> to every <math><mrow><mi>D</mi><mo>×</mo><mi>K</mi></mrow></math> (or 2D <math><mrow><mi>D</mi><mo>×</mo><mi>K</mi><mo>×</mo><mi>L</mi></mrow></math>) slice of <math><mi>X</mi></math> (blue) and writes a <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mn>1</mn></mrow></math> column into <math><mi>Y</mi></math> (red). <em>Right:</em> Transposed convolution applies <math><mrow><mi>ψ</mi><mo>(</mo><mo>⋅</mo><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> to each single <math><mrow><mi>D</mi><mo>×</mo><mn>1</mn></mrow></math> (or <math><mrow><mi>D</mi><mo>×</mo><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math>) vector of <math><mi>X</mi></math> to stamp out a <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mi>K</mi></mrow></math> patch, <strong>summing</strong> the shifted patches wherever they overlap in <math><mi>Y</mi></math>.
+          </figcaption>
+        </figure>
+
+        <p>
+          Sharing the exact same filter weights everywhere endows a standard convolutional layer with <strong>translation equivariance</strong>: if the input signal <math><mi>X</mi></math> is shifted spatially by <math><mi>δ</mi></math> steps (<math><mrow><msub><mi>τ</mi><mi>δ</mi></msub><mo>(</mo><mi>X</mi><mo>)</mo></mrow></math>), the output feature map shifts by the exact same offset: <math><mrow><mtext>conv</mtext><mo>(</mo><msub><mi>τ</mi><mi>δ</mi></msub><mo>(</mo><mi>X</mi><mo>)</mo><mo>)</mo><mo>=</mo><msub><mi>τ</mi><mi>δ</mi></msub><mo>(</mo><mtext>conv</mtext><mo>(</mo><mi>X</mi><mo>)</mo><mo>)</mo></mrow></math> (up to boundary effects). Note the distinction between <em>equivariance</em> ("output shifts when input shifts") and <em>invariance</em> ("output stays unchanged when input shifts"): convolutions preserve where features occur so deeper layers can reason about relative geometry, while pooling or global readout later discards exact coordinates when a shift-invariant class label is required.
+        </p>
+
+        <h4>Padding, Stride, Dilation, and Exact Output Size</h4>
+        <p>
+          Beyond channel counts <math><mrow><mo>(</mo><mi>D</mi><mo>,</mo><msup><mi>D</mi><mo>′</mo></msup><mo>)</mo></mrow></math> and kernel size <math><mi>K</mi></math>, every convolutional layer accepts three structural hyper-parameters (Figure 4.3 in Fleuret p. 67):
+        </p>
+        <ul>
+          <li><strong>Padding (<math><mi>p</mi></math>, default <math><mrow><mn>0</mn></mrow></math>):</strong> Appends <math><mi>p</mi></math> columns/rows of zeros symmetrically on each boundary of the input tensor before applying <math><mi>ϕ</mi></math>. Setting <math><mrow><mi>p</mi><mo>=</mo><mo>(</mo><mi>K</mi><mo>−</mo><mn>1</mn><mo>)</mo><mo>/</mo><mn>2</mn></mrow></math> for odd <math><mi>K</mi></math> (with unit stride and dilation, e.g., <math><mrow><mi>K</mi><mo>=</mo><mn>3</mn><mo>,</mo><mi>p</mi><mo>=</mo><mn>1</mn></mrow></math>) preserves the exact spatial dimensions (<math><mrow><msup><mi>T</mi><mo>′</mo></msup><mo>=</mo><mi>T</mi></mrow></math>), preventing deep stacks of convolutions from eroding feature maps away at the borders.</li>
+          <li><strong>Stride (<math><mi>s</mi></math>, default <math><mrow><mn>1</mn></mrow></math>):</strong> The index step by which the sliding window advances across the input. Choosing <math><mrow><mi>s</mi><mo>=</mo><mn>2</mn></mrow></math> evaluates <math><mi>ϕ</mi></math> at every second position, downsampling spatial dimensions geometrically by a factor of 2 without needing a separate pooling layer. (Note: strided convolution with <math><mrow><mi>s</mi><mo>&gt;</mo><mn>1</mn></mrow></math> is equivariant only to shifts that are multiples of <math><mi>s</mi></math>.)</li>
+          <li><strong>Dilation (<math><mi>d</mi></math>, default <math><mrow><mn>1</mn></mrow></math>):</strong> The index stride <em>between consecutive filter taps</em> inside the input tensor. Setting <math><mrow><mi>d</mi><mo>&gt;</mo><mn>1</mn></mrow></math> (often called an <em>à trous</em> or dilated convolution) is equivalent to inserting <math><mrow><mi>d</mi><mo>−</mo><mn>1</mn></mrow></math> zeros between adjacent filter weights, expanding the effective span of a <math><mi>K</mi></math>-tap filter from <math><mi>K</mi></math> to <math><mrow><msub><mi>K</mi><mtext>eff</mtext></msub><mo>=</mo><mi>d</mi><mo>(</mo><mi>K</mi><mo>−</mo><mn>1</mn><mo>)</mo><mo>+</mo><mn>1</mn></mrow></math> while keeping the number of trainable parameters and multiplications completely unchanged!</li>
+        </ul>
+
+        <p>
+          In the baseline 1D case without padding (<math><mrow><mi>p</mi><mo>=</mo><mn>0</mn></mrow></math>) or dilation (<math><mrow><mi>d</mi><mo>=</mo><mn>1</mn></mrow></math>), when <math><mrow><mi>T</mi><mo>−</mo><mi>K</mi></mrow></math> is divisible by stride <math><mi>S</mi></math>, an input of length <math><mi>T</mi></math> produces an output of length:
+        </p>
+        <math display="block">
+          <mrow>
+            <msup><mi>T</mi><mo>′</mo></msup>
+            <mo>=</mo>
+            <mfrac><mrow><mi>T</mi><mo>−</mo><mi>K</mi></mrow><mi>S</mi></mfrac>
+            <mo>+</mo><mn>1</mn><mo>.</mo>
+          </mrow>
+        </math>
+        <p>
+          More generally, combining arbitrary padding <math><mi>p</mi></math>, dilation <math><mi>d</mi></math>, and stride <math><mi>S</mi></math> (where padding adds <math><mrow><mn>2</mn><mi>p</mi></mrow></math> positions, the dilated kernel occupies <math><mrow><msub><mi>K</mi><mtext>eff</mtext></msub><mo>=</mo><mi>d</mi><mo>(</mo><mi>K</mi><mo>−</mo><mn>1</mn><mo>)</mo><mo>+</mo><mn>1</mn></mrow></math> slots, and incomplete trailing steps are dropped via floor division), every deep learning framework computes the exact output length along each spatial axis as:
+        </p>
+        <math display="block">
+          <mrow>
+            <msup><mi>T</mi><mo>′</mo></msup>
+            <mo>=</mo>
+            <mrow><mo>⌊</mo><mfrac><mrow><mi>T</mi><mo>+</mo><mn>2</mn><mi>p</mi><mo>−</mo><mi>d</mi><mo>(</mo><mi>K</mi><mo>−</mo><mn>1</mn><mo>)</mo><mo>−</mo><mn>1</mn></mrow><mi>S</mi></mfrac><mo>⌋</mo></mrow>
+            <mo>+</mo><mn>1</mn><mo>.</mo>
+          </mrow>
+        </math>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 1: 1D CONVOLUTION GEOMETRY EXPLORER -->
+        <section class="sandbox" id="conv-lab" aria-label="Interactive 1D Convolution Geometry Explorer">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: 1D Convolution Geometry (<math><mrow><mi>K</mi><mo>,</mo><mi>p</mi><mo>,</mo><mi>s</mi><mo>,</mo><mi>d</mi></mrow></math>)</h3>
+            <span class="sandbox__hint">Click any red output cell <math><mrow><mi>Y</mi><mo>[</mo><msup><mi>t</mi><mo>′</mo></msup><mo>]</mo></mrow></math> or drag sliders to trace its exact receptive window</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Convolution hyper-parameter presets">
+            <button type="button" class="preset-btn" data-conv-preset="valid" aria-pressed="true">Standard Valid (K=3, p=0, s=1, d=1)</button>
+            <button type="button" class="preset-btn" data-conv-preset="same" aria-pressed="false">Same-Length Padded (K=3, p=1, s=1, d=1)</button>
+            <button type="button" class="preset-btn" data-conv-preset="strided" aria-pressed="false">Strided Downsample (K=4, p=1, s=2, d=1)</button>
+            <button type="button" class="preset-btn" data-conv-preset="dilated" aria-pressed="false">Dilated Context (K=3, p=2, s=1, d=2)</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap" style="aspect-ratio: 16 / 8.5;">
+            <canvas id="conv-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Output Length (<math><msup><mi>T</mi><mo>′</mo></msup></math>)</span>
+              <span class="metric-box__value" id="conv-met-tprime">10</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Effective Kernel Span</span>
+              <span class="metric-box__value" id="conv-met-keff">3 slots</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Selected Output <math><mrow><mi>Y</mi><mo>[</mo><msup><mi>t</mi><mo>′</mo></msup><mo>]</mo></mrow></math></span>
+              <span class="metric-box__value" id="conv-met-window">t′ = 0</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Formula Check</span>
+              <span class="metric-box__value" id="conv-met-formula" style="font-size: 0.8rem;">⌊(12+0−2−1)/1⌋+1 = 10</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Input length (<math><mi>T</mi></math>)</span>
+                <span class="control-group__val" id="conv-val-t">12</span>
+              </span>
+              <input type="range" id="conv-ctrl-t" min="6" max="18" step="1" value="12">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Kernel size (<math><mi>K</mi></math>)</span>
+                <span class="control-group__val" id="conv-val-k">3</span>
+              </span>
+              <input type="range" id="conv-ctrl-k" min="1" max="5" step="1" value="3">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Zero-padding (<math><mi>p</mi></math>)</span>
+                <span class="control-group__val" id="conv-val-p">0</span>
+              </span>
+              <input type="range" id="conv-ctrl-p" min="0" max="4" step="1" value="0">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Stride (<math><mi>s</mi></math>)</span>
+                <span class="control-group__val" id="conv-val-s">1</span>
+              </span>
+              <input type="range" id="conv-ctrl-s" min="1" max="4" step="1" value="1">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Dilation (<math><mi>d</mi></math>)</span>
+                <span class="control-group__val" id="conv-val-d">1</span>
+              </span>
+              <input type="range" id="conv-ctrl-d" min="1" max="3" step="1" value="1">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Output step index (<math><msup><mi>t</mi><mo>′</mo></msup></math>)</span>
+                <span class="control-group__val" id="conv-val-idx">0</span>
+              </span>
+              <input type="range" id="conv-ctrl-idx" min="0" max="9" step="1" value="0">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h3 id="transposed-conv">Receptive Field, Activation Maps, and Transposed Convolutions</h3>
+        <p>
+          Two structural concepts govern how information propagates through a stack of convolutional layers:
+        </p>
+        <ul>
+          <li><strong>Receptive field:</strong> Given any scalar activation—or the <math><mi>D</mi></math>-dimensional feature vector across all channels at a single spatial coordinate <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math>—the <em>receptive field</em> is the subset of coordinates in the original input tensor <math><mi>X</mi></math> that can influence its value. With unit stride (<math><mrow><mi>s</mi><mo>=</mo><mn>1</mn></mrow></math>) and dilation (<math><mrow><mi>d</mi><mo>=</mo><mn>1</mn></mrow></math>), each <math><mrow><mi>K</mi><mo>×</mo><mi>K</mi></mrow></math> convolutional layer widens the receptive field by <math><mrow><mi>K</mi><mo>−</mo><mn>1</mn></mrow></math> pixels along each axis (so <math><mi>L</mi></math> stacked <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> layers see a <math><mrow><mo>(</mo><mn>2</mn><mi>L</mi><mo>+</mo><mn>1</mn><mo>)</mo><mo>×</mo><mo>(</mo><mn>2</mn><mi>L</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></math> input patch), whereas strided or pooled layers multiply receptive-field growth exponentially with depth!</li>
+          <li><strong>Activation map:</strong> For an intermediate 3D activation tensor of shape <math><mrow><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>, each individual <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> spatial slice corresponding to a single channel <math><mrow><mi>d</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>D</mi><mo>}</mo></mrow></math> is called an <em>activation map</em> (or <em>feature map</em>)—a spatial heat-map scoring where filter <math><mi>d</mi></math>'s pattern fired across the image.</li>
+        </ul>
+
+        <figure class="figure-card" id="fig-receptive-field">
+          <svg viewBox="0 0 680 215" role="img" aria-label="Growth of the receptive field across convolutional model depth">
+            <defs>
+              <marker id="rf-arr" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--text-muted)"/>
+              </marker>
+            </defs>
+            <!-- Layer 0 (Input X) -->
+            <polygon points="80,45 160,15 160,155 80,185" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.4"/>
+            <polygon points="94,58 146,38 146,136 94,156" fill="var(--accent)" opacity="0.72" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="64" y="120" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-secondary)">H</text>
+            <text x="108" y="25" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-secondary)">W</text>
+
+            <!-- Layer 1 -->
+            <polygon points="245,55 315,28 315,148 245,175" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.4"/>
+            <polygon points="263,72 297,59 297,121 263,134" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+
+            <!-- Frustum lines 0 -> 1 -->
+            <line x1="94" y1="58" x2="263" y2="72" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+            <line x1="146" y1="38" x2="297" y2="59" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+            <line x1="146" y1="136" x2="297" y2="121" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+            <line x1="94" y1="156" x2="263" y2="134" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+
+            <!-- Layer 2 -->
+            <polygon points="405,63 465,40 465,142 405,165" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.4"/>
+            <polygon points="424,84 446,75 446,112 424,121" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+
+            <!-- Frustum lines 1 -> 2 -->
+            <line x1="263" y1="72" x2="424" y2="84" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+            <line x1="297" y1="59" x2="446" y2="75" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+            <line x1="297" y1="121" x2="446" y2="112" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+            <line x1="263" y1="134" x2="424" y2="121" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+
+            <!-- Layer 3 (Deep activation) -->
+            <polygon points="555,72 605,53 605,135 555,154" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.4"/>
+            <polygon points="575,96 586,92 586,108 575,112" fill="var(--accent-warm)" stroke="var(--accent-warm)" stroke-width="1.2"/>
+
+            <!-- Frustum lines 2 -> 3 -->
+            <line x1="424" y1="84" x2="575" y2="96" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+            <line x1="446" y1="75" x2="586" y2="92" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+            <line x1="446" y1="112" x2="586" y2="108" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+            <line x1="424" y1="121" x2="575" y2="112" stroke="var(--text-muted)" stroke-width="0.9" stroke-opacity="0.75"/>
+
+            <!-- Depth arrow -->
+            <line x1="160" y1="196" x2="565" y2="196" stroke="var(--text-muted)" stroke-width="1.4" marker-end="url(#rf-arr)"/>
+            <text x="362" y="211" text-anchor="middle" font-family="var(--font-sans)" font-size="12.5" font-weight="600" fill="var(--text-secondary)">Model depth →</text>
+          </svg>
+          <figcaption>
+            <strong>Figure 4.4 (Fleuret p. 70):</strong> A single deep activation (red) depends on an expanding pyramid of intermediate activations, tracing back to its <strong>receptive field</strong> (blue) in the input image. Each unstrided convolutional layer widens that input patch by roughly the kernel's height and width.
+          </figcaption>
+        </figure>
+
+        <p>
+          In classic vision backbones, successive convolutional layers gradually <strong>trade spatial resolution (<math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>) for channel depth (<math><mi>D</mi></math>)</strong>—compressing geometry while enriching local semantics. Early filters act like discrete differential operators (Sobel-style oriented edge detectors and color-opponent Gabor templates); intermediate layers recombine edges into textures, corners, and motifs; and deep layers assemble object parts and whole categories, forming a compositional hierarchy [Zeiler and Fergus, 2014]. Equivalently, from a signal-transport viewpoint, passing through a kernel-<math><mi>K</mi></math> layer acts like a bounded diffusion step that transports information laterally by at most <math><mrow><mo>⌊</mo><mi>K</mi><mo>/</mo><mn>2</mn><mo>⌋</mo></mrow></math> grid cells per layer.
+        </p>
+
+        <h4>Transposed Convolutions: Synthesis by Stamping and Summing</h4>
+        <p>
+          What if we need the <em>converse</em> architectural flow—expanding a compact, low-resolution latent tensor back into a high-resolution image or waveform (as in autoencoders, semantic segmentation decoders in §6.4, or generative models)? That role belongs to the <strong>transposed convolution</strong> (depicted on the right half of <a href="#fig-conv-1d-2d">Figure 4.1</a>).
+        </p>
+        <p>
+          Defined by analogous hyper-parameters (<math><mrow><mi>K</mi><mo>,</mo><mi>D</mi><mo>,</mo><msup><mi>D</mi><mo>′</mo></msup></mrow></math>, plus stride, padding, and dilation), a 1D transposed convolution parameterizes a local affine synthesis map:
+        </p>
+        <math display="block">
+          <mrow>
+            <mi>ψ</mi><mo>(</mo><mo>⋅</mo><mo>;</mo><mi>w</mi><mo>)</mo><mo>:</mo><msup><mi>ℝ</mi><mrow><mi>D</mi><mo>×</mo><mn>1</mn></mrow></msup><mo>→</mo><msup><mi>ℝ</mi><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mi>K</mi></mrow></msup>
+            <mspace width="1.2em"></mspace>
+            <mrow><mo>(</mo><mtext>or in 2D: </mtext><msup><mi>ℝ</mi><mrow><mi>D</mi><mo>×</mo><mn>1</mn><mo>×</mo><mn>1</mn></mrow></msup><mo>→</mo><msup><mi>ℝ</mi><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mi>K</mi><mo>×</mo><mi>L</mi></mrow></msup><mo>)</mo></mrow><mo>.</mo>
+          </mrow>
+        </math>
+        <p>
+          For every single <math><mrow><mi>D</mi><mo>×</mo><mn>1</mn></mrow></math> column vector in the input <math><mi>X</mi></math>, <math><mi>ψ</mi></math> emits a full <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mi>K</mi></mrow></math> local waveform/patch (a linear combination of <math><mi>D</mi></math> learned basis stamps of width <math><mi>K</mi></math>), shifts that stamp along the output grid by the stride <math><mi>S</mi></math>, and <strong>sums all overlapping stamps</strong> into the output tensor <math><mi>Y</mi></math> (producing length <math><mrow><msup><mi>T</mi><mo>′</mo></msup><mo>=</mo><mo>(</mo><mi>T</mi><mo>−</mo><mn>1</mn><mo>)</mo><mi>S</mi><mo>+</mo><mi>K</mi></mrow></math> in the unpadded case). Why the name "transposed"? If you unroll a standard linear convolution into a sparse Toeplitz-block matrix <math><mi>M</mi></math> such that <math><mrow><mtext>vec</mtext><mo>(</mo><mi>Y</mi><mo>)</mo><mo>=</mo><mi>M</mi><mspace width="0.15em"></mspace><mtext>vec</mtext><mo>(</mo><mi>X</mi><mo>)</mo></mrow></math>, then multiplying by <math><msup><mi>M</mi><mo>⊤</mo></msup></math> (the exact linear operator used to backpropagate gradients <math><mrow><msub><mo>∇</mo><mi>X</mi></msub><mi>ℓ</mi><mo>=</mo><msup><mi>M</mi><mo>⊤</mo></msup><msub><mo>∇</mo><mi>Y</mi></msub><mi>ℓ</mi></mrow></math>!) has the precise sparsity pattern of a transposed convolution. (Beware calling it "deconvolution," which in signal processing means mathematical inverse filtering <math><msup><mi>M</mi><mrow><mo>−</mo><mn>1</mn></mrow></msup></math>, not <math><msup><mi>M</mi><mo>⊤</mo></msup></math>.)
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="activation-functions">4.3 Activation Functions</h2>
+        <p>
+          Suppose we stacked a hundred fully connected and convolutional layers directly on top of one another with nothing in between. Because the composition of any two affine maps <math><mrow><msub><mi>f</mi><mn>1</mn></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><msub><mi>W</mi><mn>1</mn></msub><mi>x</mi><mo>+</mo><msub><mi>b</mi><mn>1</mn></msub></mrow></math> and <math><mrow><msub><mi>f</mi><mn>2</mn></msub><mo>(</mo><mi>z</mi><mo>)</mo><mo>=</mo><msub><mi>W</mi><mn>2</mn></msub><mi>z</mi><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub></mrow></math> collapses algebraically into a single affine map:
+        </p>
+        <math display="block">
+          <mrow>
+            <mo>(</mo><msub><mi>f</mi><mn>2</mn></msub><mo>∘</mo><msub><mi>f</mi><mn>1</mn></msub><mo>)</mo><mo>(</mo><mi>x</mi><mo>)</mo>
+            <mo>=</mo>
+            <msub><mi>W</mi><mn>2</mn></msub><mo>(</mo><msub><mi>W</mi><mn>1</mn></msub><mi>x</mi><mo>+</mo><msub><mi>b</mi><mn>1</mn></msub><mo>)</mo><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub>
+            <mo>=</mo>
+            <munder><munder><mrow><mo>(</mo><msub><mi>W</mi><mn>2</mn></msub><msub><mi>W</mi><mn>1</mn></msub><mo>)</mo></mrow><mo>⏟</mo></munder><mrow><mover><mi>W</mi><mo>~</mo></mover></mrow></munder><mi>x</mi>
+            <mo>+</mo>
+            <munder><munder><mrow><mo>(</mo><msub><mi>W</mi><mn>2</mn></msub><msub><mi>b</mi><mn>1</mn></msub><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub><mo>)</mo></mrow><mo>⏟</mo></munder><mrow><mover><mi>b</mi><mo>~</mo></mover></mrow></munder><mo>,</mo>
+          </mrow>
+        </math>
+        <p>
+          the entire 100-layer network could never express anything beyond a single flat hyperplane! Depth only creates expressive power when affine layers are interleaved with <strong>non-linear operations</strong>. The workhorse non-linearities in deep learning are <strong>activation functions</strong>: parameterless layers that apply a fixed scalar function <math><mrow><mi>σ</mi><mo>:</mo><mi>ℝ</mi><mo>→</mo><mi>ℝ</mi></mrow></math> independently to every scalar entry of an input tensor, returning a tensor of the exact same shape.
+        </p>
+
+        <h3>ReLU, Tanh, Leaky ReLU, and GELU</h3>
+        <p>
+          Out of dozens of proposed scalar non-linearities, four tell the entire conceptual story of how deep networks conquered vanishing gradients (Figure 4.5 in Fleuret p. 74):
+        </p>
+
+        <ol>
+          <li>
+            <p>
+              <strong>Rectified Linear Unit (ReLU)</strong> [Glorot et al., 2011]—the most widely deployed activation function in deep learning—simply clips negative numbers to zero and passes non-negative numbers unchanged:
+            </p>
+            <math display="block">
+              <mrow>
+                <mtext>relu</mtext><mo>(</mo><mi>x</mi><mo>)</mo>
+                <mo>=</mo>
+                <mo>{</mo>
+                <mtable columnalign="left left">
+                  <mtr>
+                    <mtd><mn>0</mn></mtd>
+                    <mtd><mtext>if </mtext><mi>x</mi><mo>&lt;</mo><mn>0</mn><mo>,</mo></mtd>
+                  </mtr>
+                  <mtr>
+                    <mtd><mi>x</mi></mtd>
+                    <mtd><mtext>otherwise.</mtext></mtd>
+                  </mtr>
+                </mtable>
+              </mrow>
+            </math>
+            <p>
+              At first sight, ReLU looks deeply suspect for a calculus-based optimizer: it is <em>non-differentiable at <math><mrow><mi>x</mi><mo>=</mo><mn>0</mn></mrow></math></em> (a sharp kink, handled in frameworks by assigning subgradient <math><mrow><mn>0</mn></mrow></math>) and <em>completely flat with zero derivative across the entire negative half-line <math><mrow><mi>x</mi><mo>&lt;</mo><mn>0</mn></mrow></math></em>! Why doesn't that stall gradient descent? Because <strong>stochastic gradient descent only requires the gradient to be informative on average across features and mini-batches</strong>. Thanks to symmetric zero-mean weight initialization (§4.2) and normalized inputs (§4.6), roughly <strong>50% of all pre-activations in every layer start out strictly positive</strong> when training begins. Through that active half of the network, <math><mrow><msup><mtext>relu</mtext><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mn>1</mn></mrow></math>—an unattenuated unit-slope highway that never shrinks gradients no matter how large <math><mi>x</mi></math> grows! Geometrically, a ReLU network partitions <math><msup><mi>ℝ</mi><mi>D</mi></msup></math> into exponentially many convex polytopes, computing a continuous piecewise-affine function whose active linear circuit switches dynamically depending on which hyperplanes <math><mrow><msub><mi>w</mi><mi>i</mi></msub><mo>⋅</mo><mi>x</mi><mo>+</mo><msub><mi>b</mi><mi>i</mi></msub><mo>&gt;</mo><mn>0</mn></mrow></math> the input crosses.
+            </p>
+          </li>
+          <li>
+            <p>
+              <strong>Hyperbolic Tangent (Tanh):</strong> Before ReLU became standard around 2011, neural networks relied on smooth sigmoidal squashing functions, chiefly <math><mrow><mi>tanh</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mfrac><mrow><msup><mi>e</mi><mi>x</mi></msup><mo>−</mo><msup><mi>e</mi><mrow><mo>−</mo><mi>x</mi></mrow></msup></mrow><mrow><msup><mi>e</mi><mi>x</mi></msup><mo>+</mo><msup><mi>e</mi><mrow><mo>−</mo><mi>x</mi></mrow></msup></mrow></mfrac><mo>∈</mo><mo>(</mo><mo>−</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow></math>. While smooth and zero-centered near the origin (<math><mrow><mi>tanh</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>≈</mo><mi>x</mi></mrow></math> for <math><mrow><mo>|</mo><mi>x</mi><mo>|</mo><mo>≪</mo><mn>1</mn></mrow></math>), Tanh <strong>saturates exponentially fast toward <math><mrow><mo>±</mo><mn>1</mn></mrow></math> on both the negative and positive sides</strong>. Its derivative <math><mrow><msup><mi>tanh</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mn>1</mn><mo>−</mo><msup><mi>tanh</mi><mn>2</mn></msup><mo>(</mo><mi>x</mi><mo>)</mo><mo>≤</mo><mn>1</mn></mrow></math> is strictly less than 1 everywhere except <math><mrow><mi>x</mi><mo>=</mo><mn>0</mn></mrow></math> and plunges below <math><mrow><mn>0.07</mn></mrow></math> already at <math><mrow><mo>|</mo><mi>x</mi><mo>|</mo><mo>=</mo><mn>2</mn></mrow></math>, severely aggravating the vanishing gradient in deep stacks.
+            </p>
+          </li>
+          <li>
+            <p>
+              <strong>Leaky ReLU</strong> [Maas et al., 2013]: If a ReLU unit's bias drifts very negative early in training so <math><mrow><msub><mi>w</mi><mi>i</mi></msub><mo>⋅</mo><mi>x</mi><mo>+</mo><msub><mi>b</mi><mi>i</mi></msub><mo>&lt;</mo><mn>0</mn></mrow></math> on <em>every</em> training sample, its gradient is permanently zero ("dead ReLU"). Leaky ReLU prevents dead units while preserving an unsaturating positive ray by retaining a small positive slope <math><mrow><mi>a</mi><mo>&gt;</mo><mn>0</mn></mrow></math> (typically <math><mrow><mi>a</mi><mo>=</mo><mn>0.01</mn></mrow></math> or <math><mrow><mn>0.1</mn></mrow></math>) on the negative half:
+            </p>
+            <math display="block">
+              <mrow>
+                <mtext>leakyrelu</mtext><mo>(</mo><mi>x</mi><mo>)</mo>
+                <mo>=</mo>
+                <mo>{</mo>
+                <mtable columnalign="left left">
+                  <mtr>
+                    <mtd><mi>a</mi><mi>x</mi></mtd>
+                    <mtd><mtext>if </mtext><mi>x</mi><mo>&lt;</mo><mn>0</mn><mo>,</mo></mtd>
+                  </mtr>
+                  <mtr>
+                    <mtd><mi>x</mi></mtd>
+                    <mtd><mtext>otherwise.</mtext></mtd>
+                  </mtr>
+                </mtable>
+              </mrow>
+            </math>
+          </li>
+          <li>
+            <p>
+              <strong>Gaussian Error Linear Unit (GELU)</strong> [Hendrycks and Gimpel, 2016]: Now the default non-linearity inside Transformers, GPTs, and ViTs (§5.3), GELU weights an input <math><mi>x</mi></math> smoothly by its quantile under the standard Gaussian cumulative distribution function <math><mrow><mi>Φ</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mi>P</mi><mo>(</mo><mi>Z</mi><mo>≤</mo><mi>x</mi><mo>)</mo></mrow></math> with <math><mrow><mi>Z</mi><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow></math>:
+            </p>
+            <math display="block">
+              <mrow>
+                <mtext>gelu</mtext><mo>(</mo><mi>x</mi><mo>)</mo>
+                <mo>=</mo>
+                <mi>x</mi><mspace width="0.15em"></mspace><mi>P</mi><mo>(</mo><mi>Z</mi><mo>≤</mo><mi>x</mi><mo>)</mo>
+                <mo>=</mo>
+                <mfrac><mi>x</mi><mn>2</mn></mfrac><mrow><mo>[</mo><mn>1</mn><mo>+</mo><mtext>erf</mtext><mrow><mo>(</mo><mfrac><mi>x</mi><msqrt><mn>2</mn></msqrt></mfrac><mo>)</mo></mrow><mo>]</mo></mrow><mo>,</mo>
+                <mspace width="1.2em"></mspace>
+                <mi>Z</mi><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>.</mo>
+              </mrow>
+            </math>
+            <p>
+              Intuitively, GELU acts as a <em>smooth, deterministic expectation of input-dependent stochastic gating</em>: large positive inputs satisfy <math><mrow><mi>P</mi><mo>(</mo><mi>Z</mi><mo>≤</mo><mi>x</mi><mo>)</mo><mo>→</mo><mn>1</mn></mrow></math> so <math><mrow><mtext>gelu</mtext><mo>(</mo><mi>x</mi><mo>)</mo><mo>≈</mo><mi>x</mi></mrow></math>; large negative inputs satisfy <math><mrow><mi>P</mi><mo>(</mo><mi>Z</mi><mo>≤</mo><mi>x</mi><mo>)</mo><mo>→</mo><mn>0</mn></mrow></math> so <math><mrow><mtext>gelu</mtext><mo>(</mo><mi>x</mi><mo>)</mo><mo>≈</mo><mn>0</mn></mrow></math>; and near zero (<math><mrow><mi>x</mi><mo>≈</mo><mo>−</mo><mn>0.75</mn></mrow></math>) it exhibits a gentle negative dip (<math><mrow><mo>≈</mo><mo>−</mo><mn>0.17</mn></mrow></math>) and infinitely differentiable curvature everywhere. In practice, choosing among ReLU variants is guided primarily by empirical benchmark performance.
+            </p>
+          </li>
+        </ol>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 2: ACTIVATION FUNCTION & GRADIENT INSPECTOR -->
+        <section class="sandbox" id="act-lab" aria-label="Interactive Activation Function and Derivative Inspector">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Activation Functions <math><mrow><mi>σ</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math> &amp; First Derivatives <math><mrow><msup><mi>σ</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math></h3>
+            <span class="sandbox__hint">Drag across either plot or move the <math><mi>x</mi></math> probe to compare saturation vs. unit-slope highways</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Toggle activation curves">
+            <button type="button" class="preset-btn" data-act-toggle="tanh" aria-pressed="true">Tanh</button>
+            <button type="button" class="preset-btn" data-act-toggle="relu" aria-pressed="true">ReLU</button>
+            <button type="button" class="preset-btn" data-act-toggle="leaky" aria-pressed="true">Leaky ReLU</button>
+            <button type="button" class="preset-btn" data-act-toggle="gelu" aria-pressed="true">GELU</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="act-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Tanh(<math><mi>x</mi></math>) · ∂Tanh</span>
+              <span class="metric-box__value" id="act-met-tanh">0.00 · 1.00</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">ReLU(<math><mi>x</mi></math>) · ∂ReLU</span>
+              <span class="metric-box__value" id="act-met-relu">0.00 · 1.00</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Leaky(<math><mi>x</mi></math>) · ∂Leaky</span>
+              <span class="metric-box__value" id="act-met-leaky">0.00 · 1.00</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">GELU(<math><mi>x</mi></math>) · ∂GELU</span>
+              <span class="metric-box__value" id="act-met-gelu">0.00 · 0.50</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Input pre-activation probe (<math><mi>x</mi></math>)</span>
+                <span class="control-group__val" id="act-val-x">2.20</span>
+              </span>
+              <input type="range" id="act-ctrl-x" min="-4" max="4" step="0.05" value="2.20">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Leaky ReLU negative slope (<math><mi>a</mi></math>)</span>
+                <span class="control-group__val" id="act-val-slope">0.15</span>
+              </span>
+              <input type="range" id="act-ctrl-slope" min="0.01" max="0.35" step="0.01" value="0.15">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="pooling">4.4 Pooling</h2>
+        <p>
+          Alongside strided convolutions, the classical parameterless mechanism for coarsening spatial or temporal resolution is <strong>pooling</strong>: summarizing local groups of activations into a single representative scalar.
+        </p>
+        <p>
+          The canonical operator in this family is <strong>max pooling</strong>, defined in 1D by a kernel size <math><mi>L</mi></math> (or in 2D by <math><mrow><mi>K</mi><mo>×</mo><mi>L</mi></mrow></math>). Unlike a convolution—which mixes all <math><mi>D</mi></math> input channels together via learned weights—<strong>pooling operates strictly per channel and contains zero trainable parameters</strong>. In its default configuration, a 1D max pooling layer partitions a <math><mrow><mi>D</mi><mo>×</mo><mi>T</mi></mrow></math> input tensor into non-overlapping <math><mrow><mn>1</mn><mo>×</mo><mi>L</mi></mrow></math> windows along each channel and records the maximum value in each window, yielding a <math><mrow><mi>D</mi><mo>×</mo><mo>(</mo><mi>T</mi><mo>/</mo><mi>L</mi><mo>)</mo></mrow></math> output tensor (or <math><mrow><mi>D</mi><mo>×</mo><mo>(</mo><mi>H</mi><mo>/</mo><mi>K</mi><mo>)</mo><mo>×</mo><mo>(</mo><mi>W</mi><mo>/</mo><mi>L</mi><mo>)</mo></mrow></math> in 2D). Like convolution, max pooling accepts <strong>padding</strong>, <strong>stride</strong>, and <strong>dilation</strong> hyper-parameters—with the crucial difference that <strong>its default stride equals the kernel size</strong> (<math><mrow><mi>s</mi><mo>=</mo><mi>L</mi></mrow></math>, non-overlapping tiles) rather than 1! Choosing a smaller stride produces overlapping windows whose output size obeys the exact same formula as §4.2.
+        </p>
+
+        <figure class="figure-card" id="fig-maxpool">
+          <svg viewBox="0 0 640 165" role="img" aria-label="1D max pooling over non-overlapping windows per channel">
+            <defs>
+              <marker id="mp-arr" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--text-muted)"/>
+              </marker>
+            </defs>
+
+            <!-- Panel 1: Window 0, channel 0 -->
+            <text x="26" y="42" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Y</text>
+            <g transform="translate(48, 16)">
+              <rect x="0" y="0" width="22" height="14" fill="var(--accent-warm)" opacity="0.9"/>
+              <rect x="0" y="0" width="88" height="42" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="22" y1="0" x2="22" y2="42" stroke="var(--border-strong)"/>
+              <line x1="44" y1="0" x2="44" y2="42" stroke="var(--border-strong)"/>
+              <line x1="66" y1="0" x2="66" y2="42" stroke="var(--border-strong)"/>
+              <line x1="0" y1="14" x2="88" y2="14" stroke="var(--border-strong)"/>
+              <line x1="0" y1="28" x2="88" y2="28" stroke="var(--border-strong)"/>
+            </g>
+            <line x1="72" y1="108" x2="62" y2="62" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#mp-arr)"/>
+            <rect x="44" y="74" width="46" height="21" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+            <text x="67" y="88" text-anchor="middle" font-family="var(--font-mono)" font-size="11.5" fill="var(--text-secondary)">max</text>
+            <text x="14" y="132" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">X</text>
+            <g transform="translate(36, 108)">
+              <rect x="0" y="0" width="54" height="14" fill="var(--accent)" opacity="0.75"/>
+              <rect x="0" y="0" width="216" height="42" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="42" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="42" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="42" stroke="var(--border-strong)" stroke-width="1.6"/>
+              <line x1="72" y1="0" x2="72" y2="42" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="42" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="42" stroke="var(--border-strong)" stroke-width="1.6"/>
+              <line x1="126" y1="0" x2="126" y2="42" stroke="var(--border-strong)"/>
+              <line x1="144" y1="0" x2="144" y2="42" stroke="var(--border-strong)"/>
+              <line x1="162" y1="0" x2="162" y2="42" stroke="var(--border-strong)" stroke-width="1.6"/>
+              <line x1="180" y1="0" x2="180" y2="42" stroke="var(--border-strong)"/>
+              <line x1="198" y1="0" x2="198" y2="42" stroke="var(--border-strong)"/>
+              <line x1="0" y1="14" x2="216" y2="14" stroke="var(--border-strong)"/>
+              <line x1="0" y1="28" x2="216" y2="28" stroke="var(--border-strong)"/>
+            </g>
+
+            <!-- Ellipsis -->
+            <text x="310" y="95" text-anchor="middle" font-family="var(--font-serif)" font-size="20" fill="var(--text-muted)">⋯</text>
+
+            <!-- Panel 2: Window 3, channel 2 -->
+            <text x="366" y="42" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Y</text>
+            <g transform="translate(388, 16)">
+              <rect x="66" y="28" width="22" height="14" fill="var(--accent-warm)" opacity="0.9"/>
+              <rect x="0" y="0" width="88" height="42" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="22" y1="0" x2="22" y2="42" stroke="var(--border-strong)"/>
+              <line x1="44" y1="0" x2="44" y2="42" stroke="var(--border-strong)"/>
+              <line x1="66" y1="0" x2="66" y2="42" stroke="var(--border-strong)"/>
+              <line x1="0" y1="14" x2="88" y2="14" stroke="var(--border-strong)"/>
+              <line x1="0" y1="28" x2="88" y2="28" stroke="var(--border-strong)"/>
+            </g>
+            <line x1="565" y1="136" x2="466" y2="62" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#mp-arr)"/>
+            <rect x="498" y="74" width="46" height="21" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+            <text x="521" y="88" text-anchor="middle" font-family="var(--font-mono)" font-size="11.5" fill="var(--text-secondary)">max</text>
+            <text x="354" y="132" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">X</text>
+            <g transform="translate(376, 108)">
+              <rect x="162" y="28" width="54" height="14" fill="var(--accent)" opacity="0.75"/>
+              <rect x="0" y="0" width="216" height="42" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <line x1="18" y1="0" x2="18" y2="42" stroke="var(--border-strong)"/>
+              <line x1="36" y1="0" x2="36" y2="42" stroke="var(--border-strong)"/>
+              <line x1="54" y1="0" x2="54" y2="42" stroke="var(--border-strong)" stroke-width="1.6"/>
+              <line x1="72" y1="0" x2="72" y2="42" stroke="var(--border-strong)"/>
+              <line x1="90" y1="0" x2="90" y2="42" stroke="var(--border-strong)"/>
+              <line x1="108" y1="0" x2="108" y2="42" stroke="var(--border-strong)" stroke-width="1.6"/>
+              <line x1="126" y1="0" x2="126" y2="42" stroke="var(--border-strong)"/>
+              <line x1="144" y1="0" x2="144" y2="42" stroke="var(--border-strong)"/>
+              <line x1="162" y1="0" x2="162" y2="42" stroke="var(--border-strong)" stroke-width="1.6"/>
+              <line x1="180" y1="0" x2="180" y2="42" stroke="var(--border-strong)"/>
+              <line x1="198" y1="0" x2="198" y2="42" stroke="var(--border-strong)"/>
+              <line x1="0" y1="14" x2="216" y2="14" stroke="var(--border-strong)"/>
+              <line x1="0" y1="28" x2="216" y2="28" stroke="var(--border-strong)"/>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figure 4.6 (Fleuret p. 77):</strong> 1D max pooling (<math><mrow><mi>L</mi><mo>=</mo><mn>3</mn></mrow></math>, default stride <math><mrow><mi>s</mi><mo>=</mo><mn>3</mn></mrow></math>) operates per channel: each <math><mrow><mn>1</mn><mo>×</mo><mn>3</mn></mrow></math> window (blue) collapses to its single largest value (red), dividing length <math><mrow><mi>T</mi><mo>=</mo><mn>12</mn></mrow></math> down to <math><mrow><mi>T</mi><mo>/</mo><mi>L</mi><mo>=</mo><mn>4</mn></mrow></math> while preserving channel count <math><mrow><mi>D</mi><mo>=</mo><mn>3</mn></mrow></math>.
+          </figcaption>
+        </figure>
+
+        <h3>Logical Disjunction vs. Linear Averaging</h3>
+        <p>
+          Why take the <em>maximum</em> rather than the mean? Suppose the preceding convolutional filters output high positive scores wherever specific visual parts (say, the tip of a beak or the corner of a numeral "7") appear. Over a <math><mrow><mi>K</mi><mo>×</mo><mi>K</mi></mrow></math> spatial patch, <strong><math><mi>max</mi></math> implements a continuous logical disjunction ("OR")</strong>: the pooled unit fires strongly if <em>at least one</em> position inside the window detected the part, regardless of which exact pixel hosted the peak! By discarding sub-window coordinates, max pooling confers <strong>invariance to small local translations and elastic deformations</strong>—and during backpropagation, it routes 100% of the upstream gradient strictly to the single argmax "winner" coordinate that triggered the detection.
+        </p>
+        <p>
+          Its standard counterpart, <strong>average pooling</strong>, replaces the maximum with the arithmetic mean over each <math><mrow><mn>1</mn><mo>×</mo><mi>L</mi></mrow></math> or <math><mrow><mi>K</mi><mo>×</mo><mi>L</mi></mrow></math> sub-tensor. Notice a fundamental algebraic contrast: <strong>average pooling is a strictly linear operation</strong> (equivalent to a depthwise strided convolution with fixed uniform weights <math><mrow><mn>1</mn><mo>/</mo><mo>(</mo><mi>K</mi><mi>L</mi><mo>)</mo></mrow></math>), whereas <strong>max pooling is genuinely non-linear</strong>. Average pooling excels at global readout—for example, ResNet-50 (§5.2) collapses its final <math><mrow><mn>2048</mn><mo>×</mo><mn>7</mn><mo>×</mo><mn>7</mn></mrow></math> feature grid via <math><mrow><mn>7</mn><mo>×</mo><mn>7</mn></mrow></math> average pooling to aggregate semantic evidence evenly across the whole scene.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="dropout">4.5 Dropout</h2>
+        <p>
+          Whereas linear, activation, and pooling layers define the class of functions a model can express, deep learning also employs layers invented purely to <strong>regularize optimization and improve learned representations</strong>. Chief among these is <strong>dropout</strong> [Srivastava et al., 2014]—a parameterless module governed by a single drop-probability hyper-parameter <math><mrow><mi>p</mi><mo>∈</mo><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow></math> that accepts tensors of arbitrary shape.
+        </p>
+        <p>
+          Dropout was one of the first layers to behave differently during <strong>training</strong> versus <strong>testing (inference)</strong>:
+        </p>
+        <ul>
+          <li><strong>During training:</strong> For every forward pass, an independent Bernoulli mask <math><mrow><msub><mi>B</mi><mi>i</mi></msub><mo>∼</mo><mtext>Bernoulli</mtext><mo>(</mo><mn>1</mn><mo>−</mo><mi>p</mi><mo>)</mo></mrow></math> zeros out each activation independently with probability <math><mi>p</mi></math>, and <strong>re-scales all surviving activations by <math><mfrac><mn>1</mn><mrow><mn>1</mn><mo>−</mo><mi>p</mi></mrow></mfrac></math></strong> ("inverted dropout"):
+            <math display="block">
+              <mrow>
+                <msubsup><mi>Y</mi><mi>i</mi><mtext>train</mtext></msubsup>
+                <mo>=</mo>
+                <mfrac><msub><mi>B</mi><mi>i</mi></msub><mrow><mn>1</mn><mo>−</mo><mi>p</mi></mrow></mfrac><mspace width="0.15em"></mspace><msub><mi>X</mi><mi>i</mi></msub><mo>,</mo>
+                <mspace width="1.2em"></mspace>
+                <mi>P</mi><mo>(</mo><msub><mi>B</mi><mi>i</mi></msub><mo>=</mo><mn>0</mn><mo>)</mo><mo>=</mo><mi>p</mi><mo>,</mo>
+                <mspace width="0.8em"></mspace>
+                <mi>P</mi><mo>(</mo><msub><mi>B</mi><mi>i</mi></msub><mo>=</mo><mn>1</mn><mo>)</mo><mo>=</mo><mn>1</mn><mo>−</mo><mi>p</mi><mo>.</mo>
+              </mrow>
+            </math>
+          </li>
+          <li><strong>During testing:</strong> Dropout is switched off completely, acting as the identity <math><mrow><msubsup><mi>Y</mi><mi>i</mi><mtext>test</mtext></msubsup><mo>=</mo><msub><mi>X</mi><mi>i</mi></msub></mrow></math>. Thanks to the <math><mrow><mfrac><mn>1</mn><mrow><mn>1</mn><mo>−</mo><mi>p</mi></mrow></mfrac></mrow></math> factor applied during training, the expected activation is preserved identically across regimes: <math><mrow><mi>𝔼</mi><mo>[</mo><msubsup><mi>Y</mi><mi>i</mi><mtext>train</mtext></msubsup><mo>]</mo><mo>=</mo><mfrac><mrow><mn>1</mn><mo>−</mo><mi>p</mi></mrow><mrow><mn>1</mn><mo>−</mo><mi>p</mi></mrow></mfrac><msub><mi>X</mi><mi>i</mi></msub><mo>=</mo><msub><mi>X</mi><mi>i</mi></msub></mrow></math>!</li>
+        </ul>
+
+        <h3>Breaking Fragile Co-Adaptation &amp; Why 2D Tensors Require Channel Dropout</h3>
+        <p>
+          Why does randomly erasing internal neurons help generalization? Without regularization, gradient descent often discovers brittle "conspiracies" among large groups of units—say, 10 features whose noisy errors delicately cancel out on the training set, but shatter on slightly shifted test inputs. Under dropout with rate <math><mi>p</mi></math>, <strong>the probability that a specific coalition of <math><mi>k</mi></math> activations survives intact is <math><msup><mrow><mo>(</mo><mn>1</mn><mo>−</mo><mi>p</mi><mo>)</mo></mrow><mi>k</mi></msup></math></strong>, which decays exponentially with group size <math><mi>k</mi></math> (for <math><mrow><mi>p</mi><mo>=</mo><mn>0.5</mn></mrow></math> and <math><mrow><mi>k</mi><mo>=</mo><mn>8</mn></mrow></math>, less than <math><mrow><mn>0.4</mn><mo>%</mo></mrow></math>!). Because large joint coalitions become completely unreliable, SGD is pressured to make <em>individual activations</em> carry standalone semantic meaning and build redundant, noise-tolerant pathways.
+        </p>
+
+        <figure class="figure-card" id="fig-dropout">
+          <svg viewBox="0 0 740 225" role="img" aria-label="Unstructured dropout versus 2D channel dropout">
+            <!-- LEFT: Standard Unstructured Dropout (Fig 4.7) -->
+            <text x="175" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">Standard Dropout (Train vs. Test)</text>
+            <!-- Train -->
+            <g transform="translate(36, 36)">
+              <!-- Y with holes -->
+              <rect x="0" y="0" width="120" height="48" fill="var(--accent-warm)" opacity="0.88" stroke="var(--border-strong)"/>
+              <!-- White zeroed cells -->
+              <rect x="0" y="0" width="15" height="12" fill="var(--bg-canvas)"/>
+              <rect x="60" y="0" width="15" height="12" fill="var(--bg-canvas)"/>
+              <rect x="105" y="0" width="15" height="12" fill="var(--bg-canvas)"/>
+              <rect x="15" y="12" width="15" height="12" fill="var(--bg-canvas)"/>
+              <rect x="45" y="12" width="15" height="12" fill="var(--bg-canvas)"/>
+              <rect x="30" y="24" width="15" height="12" fill="var(--bg-canvas)"/>
+              <rect x="90" y="24" width="15" height="12" fill="var(--bg-canvas)"/>
+              <rect x="0" y="36" width="15" height="12" fill="var(--bg-canvas)"/>
+              <rect x="75" y="36" width="15" height="12" fill="var(--bg-canvas)"/>
+              <!-- Grid lines -->
+              <path d="M15,0v48 M30,0v48 M45,0v48 M60,0v48 M75,0v48 M90,0v48 M105,0v48 M0,12h120 M0,24h120 M0,36h120" stroke="var(--border-strong)" stroke-width="0.8"/>
+              <!-- Mask badge -->
+              <rect x="8" y="68" width="104" height="24" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="60" y="84" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" fill="var(--text-primary)">× {0,1} × 1/(1−p)</text>
+              <line x1="60" y1="112" x2="60" y2="94" stroke="var(--text-muted)" stroke-width="1.3"/>
+              <line x1="60" y1="68" x2="60" y2="51" stroke="var(--text-muted)" stroke-width="1.3"/>
+              <!-- X -->
+              <rect x="0" y="112" width="120" height="48" fill="var(--accent)" opacity="0.72" stroke="var(--border-strong)"/>
+              <path d="M15,112v48 M30,112v48 M45,112v48 M60,112v48 M75,112v48 M90,112v48 M105,112v48 M0,124h120 M0,136h120 M0,148h120" stroke="var(--border-strong)" stroke-width="0.8"/>
+              <text x="60" y="178" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-style="italic" fill="var(--text-secondary)">Train</text>
+            </g>
+
+            <!-- Test -->
+            <g transform="translate(192, 36)">
+              <rect x="0" y="0" width="120" height="48" fill="var(--accent-warm)" opacity="0.88" stroke="var(--border-strong)"/>
+              <path d="M15,0v48 M30,0v48 M45,0v48 M60,0v48 M75,0v48 M90,0v48 M105,0v48 M0,12h120 M0,24h120 M0,36h120" stroke="var(--border-strong)" stroke-width="0.8"/>
+              <line x1="60" y1="112" x2="60" y2="51" stroke="var(--text-muted)" stroke-width="1.3"/>
+              <text x="68" y="84" font-family="var(--font-mono)" font-size="10.5" fill="var(--text-muted)">identity</text>
+              <rect x="0" y="112" width="120" height="48" fill="var(--accent)" opacity="0.72" stroke="var(--border-strong)"/>
+              <path d="M15,112v48 M30,112v48 M45,112v48 M60,112v48 M75,112v48 M90,112v48 M105,112v48 M0,124h120 M0,136h120 M0,148h120" stroke="var(--border-strong)" stroke-width="0.8"/>
+              <text x="60" y="178" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-style="italic" fill="var(--text-secondary)">Test</text>
+            </g>
+
+            <line x1="355" y1="14" x2="355" y2="212" stroke="var(--border-subtle)" stroke-dasharray="4 4"/>
+
+            <!-- RIGHT: 2D Spatial / Channel Dropout (Fig 4.8) -->
+            <text x="550" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">2D Dropout: Drops Entire Channels (B × D × H,W)</text>
+            <g transform="translate(415, 42)">
+              <!-- Axis labels -->
+              <text x="-18" y="34" font-family="var(--font-math)" font-style="italic" font-size="13" fill="var(--text-secondary)">B</text>
+              <text x="55" y="-8" font-family="var(--font-math)" font-style="italic" font-size="13" fill="var(--text-secondary)">D (channels) →</text>
+              <!-- 6 channel slices (front + top isometric) -->
+              <!-- Slice 0: active -->
+              <rect x="0" y="12" width="18" height="40" fill="var(--accent-warm)" opacity="0.88" stroke="var(--border-strong)"/>
+              <polygon points="0,12 14,0 32,0 18,12" fill="var(--accent-warm)" opacity="0.68" stroke="var(--border-strong)"/>
+              <!-- Slice 1: active -->
+              <rect x="18" y="12" width="18" height="40" fill="var(--accent-warm)" opacity="0.88" stroke="var(--border-strong)"/>
+              <polygon points="18,12 32,0 50,0 36,12" fill="var(--accent-warm)" opacity="0.68" stroke="var(--border-strong)"/>
+              <!-- Slice 2: DROPPED -->
+              <rect x="36" y="12" width="18" height="40" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <polygon points="36,12 50,0 68,0 54,12" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <!-- Slice 3: active -->
+              <rect x="54" y="12" width="18" height="40" fill="var(--accent-warm)" opacity="0.88" stroke="var(--border-strong)"/>
+              <polygon points="54,12 68,0 86,0 72,12" fill="var(--accent-warm)" opacity="0.68" stroke="var(--border-strong)"/>
+              <!-- Slice 4: DROPPED -->
+              <rect x="72" y="12" width="18" height="40" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <polygon points="72,12 86,0 104,0 90,12" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <!-- Slice 5: active -->
+              <rect x="90" y="12" width="18" height="40" fill="var(--accent-warm)" opacity="0.88" stroke="var(--border-strong)"/>
+              <polygon points="90,12 104,0 122,0 108,12" fill="var(--accent-warm)" opacity="0.68" stroke="var(--border-strong)"/>
+              <polygon points="108,12 122,0 122,40 108,52" fill="var(--accent-warm)" opacity="0.55" stroke="var(--border-strong)"/>
+
+              <!-- Channel mask vector -->
+              <rect x="-4" y="68" width="132" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="62" y="83" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" fill="var(--text-primary)">[1,1,0,1,0,1] / (1−p)</text>
+              <line x1="54" y1="112" x2="54" y2="91" stroke="var(--text-muted)" stroke-width="1.3"/>
+              <line x1="54" y1="68" x2="54" y2="54" stroke="var(--text-muted)" stroke-width="1.3"/>
+
+              <!-- Input cube -->
+              <rect x="0" y="114" width="108" height="40" fill="var(--accent)" opacity="0.72" stroke="var(--border-strong)"/>
+              <polygon points="0,114 14,102 122,102 108,114" fill="var(--accent)" opacity="0.55" stroke="var(--border-strong)"/>
+              <polygon points="108,114 122,102 122,142 108,154" fill="var(--accent)" opacity="0.45" stroke="var(--border-strong)"/>
+              <path d="M18,114v40 M36,114v40 M54,114v40 M72,114v40 M90,114v40" stroke="var(--border-strong)" stroke-width="0.9"/>
+              <text x="60" y="172" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-style="italic" fill="var(--text-secondary)">Train (entire H×W maps zeroed)</text>
+            </g>
+
+            <!-- Annotation on right -->
+            <g transform="translate(568, 62)">
+              <rect x="0" y="0" width="156" height="106" rx="6" fill="var(--bg-canvas)" stroke="var(--border-subtle)"/>
+              <text x="10" y="22" font-family="var(--font-sans)" font-size="11" font-weight="700" fill="var(--text-primary)">Why channel-wise?</text>
+              <text x="10" y="40" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-secondary)">Adjacent pixels in images</text>
+              <text x="10" y="55" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-secondary)">are strongly correlated:</text>
+              <text x="10" y="70" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-secondary)">a 3×3 conv easily infers</text>
+              <text x="10" y="85" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-secondary)">dropped single pixels</text>
+              <text x="10" y="100" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-secondary)">from their 8 neighbors!</text>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figures 4.7 &amp; 4.8 (Fleuret pp. 80–81):</strong> Unstructured dropout zeros independent entries during training and scales survivors by <math><mrow><mn>1</mn><mo>/</mo><mo>(</mo><mn>1</mn><mo>−</mo><mi>p</mi><mo>)</mo></mrow></math>. For 2D feature maps (<math><mrow><mi>B</mi><mo>×</mo><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>), spatial correlation would let downstream convolutions interpolate missing pixels immediately, so <strong>2D dropout</strong> zeros entire <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> activation maps per sample/channel.
+          </figcaption>
+        </figure>
+
+        <p>
+          Look closely at the right panel of <a href="#fig-dropout">Figure 4.8</a>: if you apply unstructured element-wise dropout to a <math><mrow><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> image feature tensor, adjacent pixels <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> and <math><mrow><mo>(</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></math> carry virtually identical values due to short-term spatial correlation. The very next <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> convolution simply averages across the remaining neighbors, reconstructing the missing signal and nullifying the regularizer! Consequently, <strong>dropout for 2D tensors (<code>Dropout2d</code> / SpatialDropout) drops entire <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> channels at once</strong>, forcing the network to reason without relying on any single feature map.
+        </p>
+        <p>
+          Finally, although dropout is normally disabled during deployment, deliberately keeping it <em>active</em> across multiple stochastic forward passes on the same test input provides a lightweight Monte Carlo ensemble (<strong>MC Dropout</strong> [Gal and Ghahramani, 2015]) whose predictive spread estimates epistemic uncertainty and confidence scores.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="normalizing-layers">4.6 Normalizing Layers</h2>
+        <p>
+          Even with Glorot/He initialization (§4.2) and ReLU activations (§4.3), parameter updates in early layers continually shift the scale and mean of activations fed into deeper layers during training, forcing downstream weights to chase a moving target and destabilizing large learning rates. <strong>Normalizing layers</strong> eliminate this drift directly inside the forward pass by <em>explicitly forcing groups of activations to have zero empirical mean and unit empirical variance</em>, followed by a learned affine rescale-and-shift so representational capacity is never lost.
+        </p>
+
+        <h3>Batch Normalization</h3>
+        <p>
+          The pioneering member of this family is <strong>Batch Normalization (BatchNorm)</strong> [Ioffe and Szegedy, 2015]—notable as <em>the only standard neural network layer that couples samples across the mini-batch rather than processing each sample independently</em>. Parameterized by feature dimension <math><mi>D</mi></math> and two trainable <math><mi>D</mi></math>-dimensional vectors—shift <math><mrow><mi>β</mi><mo>=</mo><mo>(</mo><msub><mi>β</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>β</mi><mi>D</mi></msub><mo>)</mo></mrow></math> and scale <math><mrow><mi>γ</mi><mo>=</mo><mo>(</mo><msub><mi>γ</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>γ</mi><mi>D</mi></msub><mo>)</mo></mrow></math>—BatchNorm processes a mini-batch <math><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>B</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> during training in three steps:
+        </p>
+
+        <math display="block">
+          <mtable columnalign="right left" rowspacing="0.6em">
+            <mtr>
+              <mtd><msub><mover><mi>m</mi><mo>^</mo></mover><mi>d</mi></msub></mtd>
+              <mtd>
+                <mo>=</mo>
+                <mfrac><mn>1</mn><mi>B</mi></mfrac>
+                <munderover><mo>∑</mo><mrow><mi>b</mi><mo>=</mo><mn>1</mn></mrow><mi>B</mi></munderover>
+                <msub><mi>x</mi><mrow><mi>b</mi><mo>,</mo><mi>d</mi></mrow></msub>
+                <mo>,</mo>
+                <mspace width="2em"></mspace>
+                <msub><mover><mi>v</mi><mo>^</mo></mover><mi>d</mi></msub>
+                <mo>=</mo>
+                <mfrac><mn>1</mn><mi>B</mi></mfrac>
+                <munderover><mo>∑</mo><mrow><mi>b</mi><mo>=</mo><mn>1</mn></mrow><mi>B</mi></munderover>
+                <msup><mrow><mo>(</mo><msub><mi>x</mi><mrow><mi>b</mi><mo>,</mo><mi>d</mi></mrow></msub><mo>−</mo><msub><mover><mi>m</mi><mo>^</mo></mover><mi>d</mi></msub><mo>)</mo></mrow><mn>2</mn></msup>
+              </mtd>
+            </mtr>
+            <mtr>
+              <mtd><mo>∀</mo><mi>b</mi><mo>,</mo><mspace width="0.6em"></mspace><msub><mi>z</mi><mrow><mi>b</mi><mo>,</mo><mi>d</mi></mrow></msub></mtd>
+              <mtd>
+                <mo>=</mo>
+                <mfrac><mrow><msub><mi>x</mi><mrow><mi>b</mi><mo>,</mo><mi>d</mi></mrow></msub><mo>−</mo><msub><mover><mi>m</mi><mo>^</mo></mover><mi>d</mi></msub></mrow><msqrt><mrow><msub><mover><mi>v</mi><mo>^</mo></mover><mi>d</mi></msub><mo>+</mo><mi>ϵ</mi></mrow></msqrt></mfrac>
+                <mo>,</mo>
+                <mspace width="2em"></mspace>
+                <msub><mi>y</mi><mrow><mi>b</mi><mo>,</mo><mi>d</mi></mrow></msub>
+                <mo>=</mo>
+                <msub><mi>γ</mi><mi>d</mi></msub><msub><mi>z</mi><mrow><mi>b</mi><mo>,</mo><mi>d</mi></mrow></msub><mo>+</mo><msub><mi>β</mi><mi>d</mi></msub><mo>,</mo>
+              </mtd>
+            </mtr>
+          </mtable>
+        </math>
+
+        <p>
+          where <math><mrow><mi>ϵ</mi><mo>&gt;</mo><mn>0</mn></mrow></math> (e.g., <math><msup><mn>10</mn><mrow><mo>−</mo><mn>5</mn></mrow></msup></math>) prevents division by zero if a feature is constant across the batch. Notice that <math><msub><mi>z</mi><mrow><mo>:</mo><mo>,</mo><mi>d</mi></mrow></msub></math> has exact empirical mean <math><mrow><mn>0</mn></mrow></math> and variance <math><mrow><mo>≈</mo><mn>1</mn></mrow></math>, so <math><msub><mi>y</mi><mrow><mo>:</mo><mo>,</mo><mi>d</mi></mrow></msub></math> has controlled mean <math><msub><mi>β</mi><mi>d</mi></msub></math> and standard deviation <math><mrow><mo>|</mo><msub><mi>γ</mi><mi>d</mi></msub><mo>|</mo></mrow></math>—decoupling an upstream layer's weight norm completely from downstream activation scale!
+        </p>
+        <p>
+          <strong>Train vs. Test behavior:</strong> At test time we often evaluate a single sample (<math><mrow><mi>B</mi><mo>=</mo><mn>1</mn></mrow></math>, where batch variance is zero!) and want deterministic predictions that do not depend on what other images happen to sit in the same request batch. Therefore, throughout training, BatchNorm maintains exponential moving averages <math><mrow><mo>(</mo><msub><mover><mi>m</mi><mo>¯</mo></mover><mi>d</mi></msub><mo>,</mo><msub><mover><mi>v</mi><mo>¯</mo></mover><mi>d</mi></msub><mo>)</mo></mrow></math> over the training set, and <strong>freezes them during testing</strong>—reducing test-time BatchNorm to a fixed element-wise affine transformation <math><mrow><msub><mi>y</mi><mi>d</mi></msub><mo>=</mo><mfrac><msub><mi>γ</mi><mi>d</mi></msub><msqrt><mrow><msub><mover><mi>v</mi><mo>¯</mo></mover><mi>d</mi></msub><mo>+</mo><mi>ϵ</mi></mrow></msqrt></mfrac><msub><mi>x</mi><mi>d</mi></msub><mo>+</mo><mo>(</mo><msub><mi>β</mi><mi>d</mi></msub><mo>−</mo><mfrac><mrow><msub><mi>γ</mi><mi>d</mi></msub><msub><mover><mi>m</mi><mo>¯</mo></mover><mi>d</mi></msub></mrow><msqrt><mrow><msub><mover><mi>v</mi><mo>¯</mo></mover><mi>d</mi></msub><mo>+</mo><mi>ϵ</mi></mrow></msqrt></mfrac><mo>)</mo></mrow></math> that can even be algebraically folded into the preceding linear/convolutional layer at zero runtime cost!
+        </p>
+        <p>
+          <strong>2D Convolutional BatchNorm:</strong> To respect translation equivariance on a 4D vision batch <math><mrow><mi>B</mi><mo>×</mo><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>, all spatial positions within channel <math><mi>d</mi></math> must be normalized identically. BatchNorm therefore pools empirical moments <math><mrow><mo>(</mo><msub><mover><mi>m</mi><mo>^</mo></mover><mi>d</mi></msub><mo>,</mo><msub><mover><mi>v</mi><mo>^</mo></mover><mi>d</mi></msub><mo>)</mo></mrow></math> over the entire <math><mrow><mi>B</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> slice (<math><mrow><mi>B</mi><mi>H</mi><mi>W</mi></mrow></math> scalars per channel), and keeps <math><mrow><mi>γ</mi><mo>,</mo><mi>β</mi><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> indexed solely by channel <math><mi>d</mi></math>.
+        </p>
+
+        <h3>Layer Normalization</h3>
+        <p>
+          BatchNorm shines in convolutional vision backbones with reasonable per-GPU batch sizes, but becomes awkward or brittle when batch sizes are tiny (memory-heavy large models), when sequence lengths vary across samples, or in autoregressive Transformers. <strong>Layer Normalization (LayerNorm)</strong> [Ba et al., 2016] resolves all of these issues by flipping the normalization axis: <strong>it computes moments <math><mrow><mo>(</mo><msub><mover><mi>m</mi><mo>^</mo></mover><mi>b</mi></msub><mo>,</mo><msub><mover><mi>v</mi><mo>^</mo></mover><mi>b</mi></msub><mo>)</mo></mrow></math> across all features of each individual sample <math><mi>b</mi></math> independently</strong>, and applies per-component trainable scale and shift parameters (<math><mrow><msub><mi>γ</mi><mi>d</mi></msub><mo>,</mo><msub><mi>β</mi><mi>d</mi></msub></mrow></math> for <math><mrow><mi>B</mi><mo>×</mo><mi>D</mi></mrow></math> vectors, or <math><mrow><msub><mi>γ</mi><mrow><mi>d</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi></mrow></msub><mo>,</mo><msub><mi>β</mi><mrow><mi>d</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi></mrow></msub></mrow></math> for <math><mrow><mi>B</mi><mo>×</mo><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> tensors; in sequence models with <math><mrow><mi>B</mi><mo>×</mo><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math>, LayerNorm is applied per token across the <math><mi>D</mi></math> channel axis). Because no cross-batch statistics are ever needed, <strong>LayerNorm executes the exact same formula during training and testing</strong>!
+        </p>
+
+        <figure class="figure-card" id="fig-norm">
+          <svg viewBox="0 0 720 220" role="img" aria-label="Batch Normalization versus Layer Normalization tensor slices">
+            <!-- LEFT: BatchNorm -->
+            <text x="180" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">Batch Normalization (batchnorm)</text>
+            <g transform="translate(85, 42)">
+              <text x="-22" y="45" font-family="var(--font-math)" font-style="italic" font-size="13" fill="var(--text-secondary)">B ↓</text>
+              <text x="58" y="-8" font-family="var(--font-math)" font-style="italic" font-size="13" fill="var(--text-secondary)">D →</text>
+              <text x="-18" y="6" font-family="var(--font-math)" font-style="italic" font-size="12" fill="var(--text-secondary)">H,W ↗</text>
+
+              <!-- Full cube -->
+              <rect x="0" y="18" width="144" height="64" fill="var(--bg-elevated)" stroke="var(--border-strong)"/>
+              <polygon points="0,18 24,0 168,0 144,18" fill="var(--bg-elevated)" stroke="var(--border-strong)"/>
+              <polygon points="144,18 168,0 168,64 144,82" fill="var(--bg-elevated)" stroke="var(--border-strong)"/>
+
+              <!-- Highlighted slice d=0 across ALL B and H,W -->
+              <rect x="0" y="18" width="24" height="64" fill="var(--accent)" opacity="0.8" stroke="var(--accent)"/>
+              <polygon points="0,18 24,0 48,0 24,18" fill="var(--accent)" opacity="0.62" stroke="var(--accent)"/>
+
+              <!-- Grid lines -->
+              <path d="M24,18v64 M48,18v64 M72,18v64 M96,18v64 M120,18v64 M0,34h144 M0,50h144 M0,66h144" stroke="var(--border-strong)" stroke-width="0.8"/>
+
+              <rect x="-12" y="100" width="192" height="48" rx="6" fill="var(--bg-canvas)" stroke="var(--border-subtle)"/>
+              <text x="84" y="119" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--accent)" font-weight="700">Moments (m̂<tspan dy="3" font-size="8.5">d</tspan><tspan dy="-3">, v̂</tspan><tspan dy="3" font-size="8.5">d</tspan><tspan dy="-3">): over (b,h,w)</tspan></text>
+              <text x="84" y="138" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--accent-warm)" font-weight="600">Scale/shift: γ<tspan dy="3" font-size="8.5">d</tspan><tspan dy="-3"> · z + β</tspan><tspan dy="3" font-size="8.5">d</tspan><tspan dy="-3"> (per d)</tspan></text>
+            </g>
+
+            <line x1="360" y1="14" x2="360" y2="205" stroke="var(--border-subtle)" stroke-dasharray="4 4"/>
+
+            <!-- RIGHT: LayerNorm -->
+            <text x="540" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">Layer Normalization (layernorm)</text>
+            <g transform="translate(445, 42)">
+              <text x="-22" y="45" font-family="var(--font-math)" font-style="italic" font-size="13" fill="var(--text-secondary)">B ↓</text>
+              <text x="58" y="-8" font-family="var(--font-math)" font-style="italic" font-size="13" fill="var(--text-secondary)">D →</text>
+
+              <!-- Full cube -->
+              <rect x="0" y="18" width="144" height="64" fill="var(--bg-elevated)" stroke="var(--border-strong)"/>
+              <polygon points="0,18 24,0 168,0 144,18" fill="var(--bg-elevated)" stroke="var(--border-strong)"/>
+              <polygon points="144,18 168,0 168,64 144,82" fill="var(--bg-elevated)" stroke="var(--border-strong)"/>
+
+              <!-- Highlighted bottom sample slice b=B-1 across ALL D and H,W -->
+              <rect x="0" y="66" width="144" height="16" fill="var(--accent)" opacity="0.8" stroke="var(--accent)"/>
+              <polygon points="144,66 168,48 168,64 144,82" fill="var(--accent)" opacity="0.62" stroke="var(--accent)"/>
+
+              <!-- Grid lines -->
+              <path d="M24,18v64 M48,18v64 M72,18v64 M96,18v64 M120,18v64 M0,34h144 M0,50h144 M0,66h144" stroke="var(--border-strong)" stroke-width="0.8"/>
+
+              <rect x="-12" y="100" width="192" height="48" rx="6" fill="var(--bg-canvas)" stroke="var(--border-subtle)"/>
+              <text x="84" y="119" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--accent)" font-weight="700">Moments (m̂<tspan dy="3" font-size="8.5">b</tspan><tspan dy="-3">, v̂</tspan><tspan dy="3" font-size="8.5">b</tspan><tspan dy="-3">): over (d,h,w)</tspan></text>
+              <text x="84" y="138" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--accent-warm)" font-weight="600">Scale/shift: γ<tspan dy="3" font-size="8.5">d,h,w</tspan><tspan dy="-3"> · z + β</tspan><tspan dy="3" font-size="8.5">d,h,w</tspan></text>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figure 4.9 (Fleuret p. 83):</strong> On a <math><mrow><mi>B</mi><mo>×</mo><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> batch, <strong>BatchNorm</strong> (left) normalizes each channel column <math><mi>d</mi></math> across the batch and spatial axes <math><mrow><mo>(</mo><mi>b</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math>, whereas <strong>LayerNorm</strong> (right) normalizes each individual sample row <math><mi>b</mi></math> across its own components <math><mrow><mo>(</mo><mi>d</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math> without ever touching other batch elements.
+          </figcaption>
+        </figure>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Property</th>
+                <th>Batch Normalization [Ioffe &amp; Szegedy, 2015]</th>
+                <th>Layer Normalization [Ba et al., 2016]</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Moments axis (<math><mrow><mi>B</mi><mo>×</mo><mi>D</mi></mrow></math>)</strong></td>
+                <td>Across batch <math><mi>b</mi></math> (one <math><mrow><msub><mover><mi>m</mi><mo>^</mo></mover><mi>d</mi></msub><mo>,</mo><msub><mover><mi>v</mi><mo>^</mo></mover><mi>d</mi></msub></mrow></math> per feature <math><mi>d</mi></math>)</td>
+                <td>Across features <math><mi>d</mi></math> (one <math><mrow><msub><mover><mi>m</mi><mo>^</mo></mover><mi>b</mi></msub><mo>,</mo><msub><mover><mi>v</mi><mo>^</mo></mover><mi>b</mi></msub></mrow></math> per sample <math><mi>b</mi></math>)</td>
+              </tr>
+              <tr>
+                <td><strong>Moments axis (<math><mrow><mi>B</mi><mo>×</mo><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>)</strong></td>
+                <td>Across <math><mrow><mo>(</mo><mi>b</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math>; <math><mrow><mi>γ</mi><mo>,</mo><mi>β</mi><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math></td>
+                <td>Across <math><mrow><mo>(</mo><mi>d</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math>; <math><mrow><mi>γ</mi><mo>,</mo><mi>β</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>D</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></msup></mrow></math></td>
+              </tr>
+              <tr>
+                <td><strong>Train vs. Test mode</strong></td>
+                <td><strong>Different!</strong> Uses live mini-batch stats in train; frozen moving-average affine map in test.</td>
+                <td><strong>Identical!</strong> Computes exact per-sample moments at both train and test time; works at <math><mrow><mi>B</mi><mo>=</mo><mn>1</mn></mrow></math>.</td>
+              </tr>
+              <tr>
+                <td><strong>Primary home</strong></td>
+                <td>Convolutional networks (ResNets, ConvNets)</td>
+                <td>Transformers, GPTs, ViTs, sequence &amp; RL models</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="skip-connections">4.7 Skip Connections</h2>
+        <p>
+          Even with careful initialization, ReLU non-linearities, and normalization, stacking a hundred sequential layers remains delicate unless gradients have an unobstructed path from the loss all the way back to early layers. <strong>Skip connections</strong> [Long et al., 2014; Ronneberger et al., 2015] solve this structurally—not by introducing a new layer primitive, but via a <em>graph wiring topology</em> that transports the output of an earlier layer verbatim across multiple intermediate stages and feeds it directly into a downstream layer via <strong>concatenation</strong> or <strong>addition</strong>.
+        </p>
+
+        <figure class="figure-card" id="fig-skip">
+          <svg viewBox="0 0 720 275" role="img" aria-label="Three skip connection topologies: arbitrary DAG, U-Net multi-scale skips, and ResNet residual blocks">
+            <!-- Left: General skip connections -->
+            <text x="120" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="12.5" font-weight="700" fill="var(--text-primary)">General DAG Skips</text>
+            <g transform="translate(85, 36)">
+              <rect x="0" y="0" width="70" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="15" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽⁸⁾</text>
+              <rect x="0" y="30" width="70" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="45" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽⁷⁾</text>
+              <rect x="0" y="60" width="70" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="75" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽⁶⁾</text>
+              <rect x="0" y="90" width="70" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="105" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽⁵⁾</text>
+              <rect x="0" y="120" width="70" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="135" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽⁴⁾</text>
+              <rect x="0" y="150" width="70" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="165" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽³⁾</text>
+              <rect x="0" y="180" width="70" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="195" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽²⁾</text>
+              <rect x="0" y="210" width="70" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="225" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽¹⁾</text>
+              <!-- Spine -->
+              <path d="M35,22v8 M35,52v8 M35,82v8 M35,112v8 M35,142v8 M35,172v8 M35,202v8" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <!-- Red skips -->
+              <path d="M35,206 H-22 V41 H0" fill="none" stroke="var(--accent-warm)" stroke-width="1.8"/>
+              <path d="M35,206 H88 V131 H70" fill="none" stroke="var(--accent-warm)" stroke-width="1.8"/>
+              <path d="M35,116 H-12 V71 H0" fill="none" stroke="var(--accent-warm)" stroke-width="1.8"/>
+              <path d="M35,86 H88 V11 H70" fill="none" stroke="var(--accent-warm)" stroke-width="1.8"/>
+            </g>
+
+            <!-- Center: Multi-scale U-Net / FCN symmetric skips -->
+            <text x="360" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="12.5" font-weight="700" fill="var(--text-primary)">Multi-Scale Encoder–Decoder (U-Net)</text>
+            <g transform="translate(325, 52)">
+              <rect x="0" y="0" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="16" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽⁶⁾</text>
+              <rect x="0" y="34" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="50" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽⁵⁾</text>
+              <rect x="0" y="68" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="84" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽⁴⁾</text>
+              <rect x="0" y="102" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="118" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽³⁾</text>
+              <rect x="0" y="136" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="152" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽²⁾</text>
+              <rect x="0" y="170" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="186" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽¹⁾</text>
+              <path d="M35,24v10 M35,58v10 M35,92v10 M35,126v10 M35,160v10" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <!-- Nested U-Net red skips -->
+              <path d="M0,182 H-30 V12 H0" fill="none" stroke="var(--accent-warm)" stroke-width="1.9"/>
+              <path d="M0,148 H-16 V46 H0" fill="none" stroke="var(--accent-warm)" stroke-width="1.9"/>
+            </g>
+
+            <!-- Right: Residual connections (ResNet / Transformer) -->
+            <text x="595" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="12.5" font-weight="700" fill="var(--text-primary)">Residual Connections (x + f(x))</text>
+            <g transform="translate(560, 44)">
+              <!-- Top + -->
+              <rect x="23" y="4" width="24" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="35" y="20" text-anchor="middle" font-family="var(--font-mono)" font-size="15" font-weight="700" fill="var(--text-primary)">+</text>
+              <rect x="0" y="36" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="52" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽⁴⁾</text>
+              <rect x="0" y="70" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="86" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽³⁾</text>
+              <!-- Mid + -->
+              <rect x="23" y="106" width="24" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="35" y="122" text-anchor="middle" font-family="var(--font-mono)" font-size="15" font-weight="700" fill="var(--text-primary)">+</text>
+              <rect x="0" y="138" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="154" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽²⁾</text>
+              <rect x="0" y="172" width="70" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="35" y="188" text-anchor="middle" font-family="var(--font-math)" font-size="12" fill="var(--text-primary)">f⁽¹⁾</text>
+              <!-- Spine -->
+              <path d="M35,26v10 M35,60v10 M35,94v12 M35,128v10 M35,162v10 M35,196v14" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <!-- Residual bypass loops -->
+              <path d="M35,204 H-22 V117 H23" fill="none" stroke="var(--accent-warm)" stroke-width="2.1"/>
+              <path d="M35,100 H-22 V15 H23" fill="none" stroke="var(--accent-warm)" stroke-width="2.1"/>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figure 4.10 (Fleuret p. 88):</strong> Skip connections (red) route activations unchanged past intermediate layers. <em>Center:</em> Hourglass/U-Net models connect matching spatial resolutions across downscaling and upscaling stages [Long et al., 2014; Ronneberger et al., 2015]. <em>Right:</em> <strong>Residual connections</strong> sum the identity path into blocks of a few layers [He et al., 2015], forming the backbone of ResNets and Transformers.
+          </figcaption>
+        </figure>
+
+        <h3>Multi-Scale Skips vs. The Residual Identity Highway</h3>
+        <p>
+          Skip connections serve two distinct architectural roles depending on their span and combination operator:
+        </p>
+        <ol>
+          <li><strong>Multi-scale spatial fusion (U-Net / FCN skips):</strong> Dense pixel-prediction architectures (such as semantic segmentation in §6.4 or denoising diffusion U-Nets in §7.2) shrink spatial resolution down to a coarse bottleneck so deep filters gain a wide receptive field, then re-expand via transposed convolutions. Because fine spatial boundaries are destroyed inside the bottleneck, symmetric skip connections bridge early high-resolution encoder maps directly across to matching-resolution decoder layers (usually by channel concatenation), combining global context with crisp pixel edges.</li>
+          <li><strong>Residual connections (<math><mrow><mi>y</mi><mo>=</mo><mi>x</mi><mo>+</mo><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math>)</strong> [He et al., 2015]: Bypassing just two or three layers at a time and combining via an element-wise <strong>sum</strong> turns the network into a shared "residual stream" onto which each block adds a learned update. Virtually every frontier model—ResNets with hundreds of layers (§5.2) and all Transformers/LLMs (§5.3)—is built exclusively from residual blocks.</li>
+        </ol>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Why Residual Sums Cure Vanishing Gradients: The <math><mrow><mi>I</mi><mo>+</mo><msub><mi>J</mi><mi>f</mi></msub></mrow></math> Jacobian Highway</p>
+          <p>
+            Write a single residual block as <math><mrow><msup><mi>x</mi><mrow><mo>(</mo><mi>b</mi><mo>)</mo></mrow></msup><mo>=</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>b</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>+</mo><msup><mi>f</mi><mrow><mo>(</mo><mi>b</mi><mo>)</mo></mrow></msup><mo>(</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>b</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>;</mo><msub><mi>w</mi><mi>b</mi></msub><mo>)</mo></mrow></math>. Differentiating with respect to the block's input yields the Jacobian:
+          </p>
+          <math display="block">
+            <mrow>
+              <mfrac><mrow><mo>∂</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>b</mi><mo>)</mo></mrow></msup></mrow><mrow><mo>∂</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>b</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup></mrow></mfrac>
+              <mo>=</mo>
+              <mi>I</mi><mo>+</mo><msub><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>b</mi><mo>)</mo></mrow></msup></mrow></msub><mo>,</mo>
+              <mspace width="1.5em"></mspace>
+              <mtext>so across </mtext><mi>B</mi><mtext> blocks: </mtext>
+              <msub><mo>∇</mo><mrow><msup><mi>x</mi><mrow><mo>(</mo><mn>0</mn><mo>)</mo></mrow></msup></mrow></msub><mi>ℓ</mi>
+              <mo>=</mo>
+              <mrow><mo>(</mo><munderover><mo>∏</mo><mrow><mi>b</mi><mo>=</mo><mn>1</mn></mrow><mi>B</mi></munderover><msup><mrow><mo>(</mo><mi>I</mi><mo>+</mo><msub><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>b</mi><mo>)</mo></mrow></msup></mrow></msub><mo>)</mo></mrow><mo>⊤</mo></msup><mo>)</mo></mrow>
+              <msub><mo>∇</mo><mrow><msup><mi>x</mi><mrow><mo>(</mo><mi>B</mi><mo>)</mo></mrow></msup></mrow></msub><mi>ℓ</mi><mo>.</mo>
+            </mrow>
+          </math>
+          <p>
+            Expand that product! The leading term is the pure identity <math><mi>I</mi></math>: <strong>even if an intermediate block <math><msup><mi>f</mi><mrow><mo>(</mo><mi>b</mi><mo>)</mo></mrow></msup></math> temporarily has zero weights or saturated gradients (<math><mrow><msub><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>b</mi><mo>)</mo></mrow></msup></mrow></msub><mo>=</mo><mn>0</mn></mrow></math>), the loss gradient <math><mrow><msub><mo>∇</mo><mrow><msup><mi>x</mi><mrow><mo>(</mo><mi>B</mi><mo>)</mo></mrow></msup></mrow></msub><mi>ℓ</mi></mrow></math> flows straight through the <math><mo>+</mo></math> nodes to layer 0 with unit gain</strong>! Simultaneously, optimization becomes vastly easier: instead of forcing every layer to reconstruct the entire representation from scratch (including learning an awkward identity map when extra depth isn't needed yet), each residual block only has to learn a small <strong>differential refinement <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mi>Δ</mi><mi>x</mi></mrow></math></strong> around zero.
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="attention-layers">4.8 Attention Layers</h2>
+        <p>
+          Consider resolving what the pronoun <em>"it"</em> refers to across a long paragraph, or keeping lighting reflections consistent between a window on the far left of a synthesized image and a mirror on the far right. Both tasks demand an operator that <strong>dynamically combines local features from arbitrary, far-apart positions across a tensor</strong>.
+        </p>
+        <p>
+          Neither linear layer from §4.2 satisfies this requirement:
+        </p>
+        <ul>
+          <li><strong>Fully connected layers</strong> cannot handle variable-length sequences and explode quadratically in parameter count on large signals.</li>
+          <li><strong>Convolutional layers</strong> accept variable sizes, but propagate information only locally—bridging a distance <math><mi>L</mi></math> with kernel size <math><mi>K</mi></math> requires <math><mrow><mi>O</mi><mo>(</mo><mi>L</mi><mo>/</mo><mi>K</mi><mo>)</mo></mrow></math> sequential layers, while crudely pooling/averaging over large spatial windows blurs many distinct signals into one fixed-width vector.</li>
+        </ul>
+        <p>
+          <strong>Attention layers</strong> [Vaswani et al., 2017] solve long-range routing head-on: every output position computes a content-dependent similarity score against <em>every</em> input position—with zero locality restriction—and retrieves a weighted average of the corresponding value vectors. Though structurally richer than convolutions, attention layers are the foundational building block of <strong>Transformers</strong> and modern <strong>Large Language Models</strong> (§5.3, §7.1).
+        </p>
+
+        <h3>The Scaled Dot-Product Attention Operator</h3>
+        <p>
+          At the heart of every attention layer sits a <em>parameterless</em> core mapping <math><mrow><mi>Y</mi><mo>=</mo><mtext>att</mtext><mo>(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo></mrow></math> taking three 2D sequence tensors (batched trivially along any leading batch axes):
+        </p>
+        <ul>
+          <li>a tensor <math><mi>Q</mi></math> of <strong>queries</strong> of shape <math><mrow><msup><mi>N</mi><mtext>Q</mtext></msup><mo>×</mo><msup><mi>D</mi><mtext>QK</mtext></msup></mrow></math>,</li>
+          <li>a tensor <math><mi>K</mi></math> of <strong>keys</strong> of shape <math><mrow><msup><mi>N</mi><mtext>KV</mtext></msup><mo>×</mo><msup><mi>D</mi><mtext>QK</mtext></msup></mrow></math>, and</li>
+          <li>a tensor <math><mi>V</mi></math> of <strong>values</strong> of shape <math><mrow><msup><mi>N</mi><mtext>KV</mtext></msup><mo>×</mo><msup><mi>D</mi><mtext>V</mtext></msup></mrow></math>,</li>
+        </ul>
+        <p>
+          and returning a retrieved sequence <math><mi>Y</mi></math> of shape <math><mrow><msup><mi>N</mi><mtext>Q</mtext></msup><mo>×</mo><msup><mi>D</mi><mtext>V</mtext></msup></mrow></math>. Notice how the dimensions interlock: queries and keys must share feature width <math><msup><mi>D</mi><mtext>QK</mtext></msup></math> (so their dot products are defined), keys and values must share sequence count <math><msup><mi>N</mi><mtext>KV</mtext></msup></math> (each key indexes one value), and the output inherits the sequence length <math><msup><mi>N</mi><mtext>Q</mtext></msup></math> of the queries and the feature width <math><msup><mi>D</mi><mtext>V</mtext></msup></math> of the values!
+        </p>
+        <p>
+          First, for every query row <math><mrow><msub><mi>Q</mi><mi>q</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><msup><mi>D</mi><mtext>QK</mtext></msup></msup></mrow></math> (<math><mrow><mi>q</mi><mo>=</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><msup><mi>N</mi><mtext>Q</mtext></msup></mrow></math>) and key row <math><mrow><msub><mi>K</mi><mi>k</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><msup><mi>D</mi><mtext>QK</mtext></msup></msup></mrow></math> (<math><mrow><mi>k</mi><mo>=</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><msup><mi>N</mi><mtext>KV</mtext></msup></mrow></math>), the operator computes normalized non-negative <strong>attention scores</strong> <math><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub></math> (<math><mrow><msub><mo>∑</mo><mi>k</mi></msub><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>=</mo><mn>1</mn></mrow></math>) via the <strong>softargmax</strong> (§3.1) of scaled dot products (Fleuret Eq. 4.1):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub>
+            <mo>=</mo>
+            <mfrac>
+              <mrow><mi>exp</mi><mrow><mo>(</mo><mfrac><mn>1</mn><msqrt><msup><mi>D</mi><mtext>QK</mtext></msup></msqrt></mfrac><mspace width="0.15em"></mspace><msub><mi>Q</mi><mi>q</mi></msub><mo>⋅</mo><msub><mi>K</mi><mi>k</mi></msub><mo>)</mo></mrow></mrow>
+              <mrow><munder><mo>∑</mo><mi>l</mi></munder><mi>exp</mi><mrow><mo>(</mo><mfrac><mn>1</mn><msqrt><msup><mi>D</mi><mtext>QK</mtext></msup></msqrt></mfrac><mspace width="0.15em"></mspace><msub><mi>Q</mi><mi>q</mi></msub><mo>⋅</mo><msub><mi>K</mi><mi>l</mi></msub><mo>)</mo></mrow></mrow>
+            </mfrac>
+            <mo>,</mo>
+            <mspace width="2em"></mspace>
+            <mtext>(4.1)</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          and then retrieves each output row <math><msub><mi>Y</mi><mi>q</mi></msub></math> as the convex combination of value vectors weighted by those attention scores (Fleuret Eq. 4.2):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>Y</mi><mi>q</mi></msub>
+            <mo>=</mo>
+            <munder><mo>∑</mo><mi>k</mi></munder>
+            <msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><mspace width="0.15em"></mspace><msub><mi>V</mi><mi>k</mi></msub>
+            <mo>,</mo>
+            <mspace width="1.6em"></mspace>
+            <mtext>or in matrix form: </mtext>
+            <mspace width="0.4em"></mspace>
+            <mtext>att</mtext><mo>(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo>
+            <mo>=</mo>
+            <munder>
+              <munder>
+                <mrow>
+                  <mtext>softargmax</mtext>
+                  <mrow><mo>(</mo><mfrac><mrow><mi>Q</mi><msup><mi>K</mi><mo>⊤</mo></msup></mrow><msqrt><msup><mi>D</mi><mtext>QK</mtext></msup></msqrt></mfrac><mo>)</mo></mrow>
+                </mrow>
+                <mo>⏟</mo>
+              </munder>
+              <mrow><mi>A</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><msup><mi>N</mi><mtext>Q</mtext></msup><mo>×</mo><msup><mi>N</mi><mtext>KV</mtext></msup></mrow></msup></mrow>
+            </munder>
+            <mi>V</mi><mo>.</mo>
+            <mspace width="1.4em"></mspace>
+            <mtext>(4.2)</mtext>
+          </mrow>
+        </math>
+
+        <figure class="figure-card" id="fig-att-interp">
+          <svg viewBox="0 0 680 175" role="img" aria-label="Interpretation of the attention operator: query-key matching and value averaging">
+            <!-- LEFT: Computes A_{q,1},...,A_{q,N^KV} -->
+            <g transform="translate(55, 22)">
+              <text x="36" y="0" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">K</text>
+              <text x="196" y="0" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Q</text>
+              <text x="118" y="14" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--accent)" font-weight="700">A</text>
+
+              <!-- K matrix (5 rows x 4 cols, all blue) -->
+              <rect x="0" y="10" width="72" height="75" fill="var(--accent)" opacity="0.76" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <path d="M18,10v75 M36,10v75 M54,10v75 M0,25h72 M0,40h72 M0,55h72 M0,70h72" stroke="var(--border-strong)" stroke-width="0.9"/>
+
+              <!-- Q matrix (7 rows x 4 cols, row q=1 blue) -->
+              <rect x="160" y="10" width="72" height="105" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <rect x="160" y="25" width="72" height="15" fill="var(--accent)" opacity="0.88"/>
+              <path d="M178,10v105 M196,10v105 M214,10v105 M160,25h72 M160,40h72 M160,55h72 M160,70h72 M160,85h72 M160,100h72" stroke="var(--border-strong)" stroke-width="0.9"/>
+
+              <!-- Weighted attention curves from Q_q to all K rows -->
+              <path d="M72,17 C115,17 120,32 160,32" fill="none" stroke="var(--text-primary)" stroke-width="1.0" opacity="0.5"/>
+              <path d="M72,32 C115,32 120,32 160,32" fill="none" stroke="var(--accent)" stroke-width="2.8"/>
+              <path d="M72,47 C115,47 120,32 160,32" fill="none" stroke="var(--text-primary)" stroke-width="1.3" opacity="0.65"/>
+              <path d="M72,62 C115,62 120,32 160,32" fill="none" stroke="var(--text-primary)" stroke-width="0.9" opacity="0.4"/>
+              <path d="M72,77 C115,77 120,32 160,32" fill="none" stroke="var(--text-primary)" stroke-width="1.7" opacity="0.75"/>
+
+              <text x="116" y="138" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-style="italic" fill="var(--text-secondary)">1. Match query Q<tspan dy="3" font-size="9">q</tspan><tspan dy="-3"> with all keys K → scores A</tspan><tspan dy="3" font-size="9">q,k</tspan></text>
+            </g>
+
+            <line x1="340" y1="14" x2="340" y2="162" stroke="var(--border-subtle)" stroke-dasharray="4 4"/>
+
+            <!-- RIGHT: Computes Y_q -->
+            <g transform="translate(395, 22)">
+              <text x="27" y="0" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">V</text>
+              <text x="187" y="0" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Y</text>
+              <text x="108" y="14" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--accent-warm)" font-weight="700">A</text>
+
+              <!-- V matrix (5 rows x 3 cols, all blue) -->
+              <rect x="0" y="10" width="54" height="75" fill="var(--accent)" opacity="0.76" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <path d="M18,10v75 M36,10v75 M0,25h54 M0,40h54 M0,55h54 M0,70h54" stroke="var(--border-strong)" stroke-width="0.9"/>
+
+              <!-- Y matrix (7 rows x 3 cols, row q=1 red) -->
+              <rect x="160" y="10" width="54" height="105" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <rect x="160" y="25" width="54" height="15" fill="var(--accent-warm)" opacity="0.9"/>
+              <path d="M178,10v105 M196,10v105 M160,25h54 M160,40h54 M160,55h54 M160,70h54 M160,85h54 M160,100h54" stroke="var(--border-strong)" stroke-width="0.9"/>
+
+              <!-- Same weighted curves averaging V_k into Y_q -->
+              <path d="M54,17 C105,17 115,32 160,32" fill="none" stroke="var(--text-primary)" stroke-width="1.0" opacity="0.5"/>
+              <path d="M54,32 C105,32 115,32 160,32" fill="none" stroke="var(--accent-warm)" stroke-width="2.8"/>
+              <path d="M54,47 C105,47 115,32 160,32" fill="none" stroke="var(--text-primary)" stroke-width="1.3" opacity="0.65"/>
+              <path d="M54,62 C105,62 115,32 160,32" fill="none" stroke="var(--text-primary)" stroke-width="0.9" opacity="0.4"/>
+              <path d="M54,77 C105,77 115,32 160,32" fill="none" stroke="var(--text-primary)" stroke-width="1.7" opacity="0.75"/>
+
+              <text x="108" y="138" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-style="italic" fill="var(--text-secondary)">2. Average values V<tspan dy="3" font-size="9">k</tspan><tspan dy="-3"> weighted by A</tspan><tspan dy="3" font-size="9">q,k</tspan><tspan dy="-3"> → Y</tspan><tspan dy="3" font-size="9">q</tspan></text>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figure 4.11 (Fleuret p. 91):</strong> Two-stage view of <math><mrow><mi>Y</mi><mo>=</mo><mtext>att</mtext><mo>(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo></mrow></math>: each query vector <math><msub><mi>Q</mi><mi>q</mi></msub></math> compares against all <math><msup><mi>N</mi><mtext>KV</mtext></msup></math> keys via scaled dot products to form convex weights <math><mrow><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mn>1</mn></mrow></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><msup><mi>N</mi><mtext>KV</mtext></msup></mrow></msub></mrow></math> (left, Eq. 4.1), then retrieves the weighted sum of values <math><mrow><msub><mi>Y</mi><mi>q</mi></msub><mo>=</mo><msub><mo>∑</mo><mi>k</mi></msub><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><msub><mi>V</mi><mi>k</mi></msub></mrow></math> (right, Eq. 4.2).
+          </figcaption>
+        </figure>
+
+        <p>
+          Think of <math><mrow><mtext>att</mtext><mo>(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo></mrow></math> as a <strong>differentiable associative dictionary lookup</strong>: if query <math><msub><mi>Q</mi><mi>n</mi></msub></math> aligns strongly with a single key <math><msub><mi>K</mi><mi>m</mi></msub></math> far above all others, <math><mrow><msub><mi>A</mi><mrow><mi>n</mi><mo>,</mo><mi>m</mi></mrow></msub><mo>≈</mo><mn>1</mn></mrow></math> and <math><mrow><msub><mi>Y</mi><mi>n</mi></msub><mo>≈</mo><msub><mi>V</mi><mi>m</mi></msub></mrow></math> copies that exact value across any distance; if <math><msub><mi>Q</mi><mi>n</mi></msub></math> matches several keys equally, <math><msub><mi>Y</mi><mi>n</mi></msub></math> averages their values smoothly.
+        </p>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Derivation: Why <math><mrow><mn>1</mn><mo>/</mo><msqrt><msup><mi>D</mi><mtext>QK</mtext></msup></msqrt></mrow></math> Prevents Softargmax Gradient Collapse</p>
+          <p>
+            Suppose the coordinates of <math><msub><mi>Q</mi><mi>q</mi></msub></math> and <math><msub><mi>K</mi><mi>k</mi></msub></math> are roughly independent random variables with mean <math><mn>0</mn></math> and unit variance <math><mn>1</mn></math> (thanks to LayerNorm and variance-preserving projections). Then each coordinate product <math><mrow><msub><mi>Q</mi><mrow><mi>q</mi><mo>,</mo><mi>d</mi></mrow></msub><msub><mi>K</mi><mrow><mi>k</mi><mo>,</mo><mi>d</mi></mrow></msub></mrow></math> has mean <math><mn>0</mn></math> and variance <math><mn>1</mn></math>, so their <math><msup><mi>D</mi><mtext>QK</mtext></msup></math>-term dot product has:
+          </p>
+          <math display="block">
+            <mrow>
+              <mi>𝔼</mi><mo>[</mo><msub><mi>Q</mi><mi>q</mi></msub><mo>⋅</mo><msub><mi>K</mi><mi>k</mi></msub><mo>]</mo><mo>=</mo><mn>0</mn><mo>,</mo>
+              <mspace width="1.8em"></mspace>
+              <mtext>Var</mtext><mo>(</mo><msub><mi>Q</mi><mi>q</mi></msub><mo>⋅</mo><msub><mi>K</mi><mi>k</mi></msub><mo>)</mo>
+              <mo>=</mo>
+              <munderover><mo>∑</mo><mrow><mi>d</mi><mo>=</mo><mn>1</mn></mrow><mrow><msup><mi>D</mi><mtext>QK</mtext></msup></mrow></munderover>
+              <mtext>Var</mtext><mo>(</mo><msub><mi>Q</mi><mrow><mi>q</mi><mo>,</mo><mi>d</mi></mrow></msub><msub><mi>K</mi><mrow><mi>k</mi><mo>,</mo><mi>d</mi></mrow></msub><mo>)</mo>
+              <mo>=</mo>
+              <msup><mi>D</mi><mtext>QK</mtext></msup>
+              <mspace width="0.6em"></mspace>
+              <mo>⟹</mo>
+              <mspace width="0.6em"></mspace>
+              <mtext>Std</mtext><mo>(</mo><msub><mi>Q</mi><mi>q</mi></msub><mo>⋅</mo><msub><mi>K</mi><mi>k</mi></msub><mo>)</mo><mo>=</mo><msqrt><msup><mi>D</mi><mtext>QK</mtext></msup></msqrt><mo>!</mo>
+            </mrow>
+          </math>
+          <p>
+            For <math><mrow><msup><mi>D</mi><mtext>QK</mtext></msup><mo>=</mo><mn>64</mn></mrow></math> or <math><mn>128</mn></math>, unscaled dot products routinely fluctuate across <math><mrow><mo>±</mo><mn>15</mn></mrow></math> or <math><mrow><mo>±</mo><mn>25</mn></mrow></math>. Exponentiating those spread-out logits pushes softargmax into hard one-hot saturation (<math><mrow><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><msup><mi>k</mi><mo>*</mo></msup></mrow></msub><mo>≈</mo><mn>0.99999</mn></mrow></math>, all others <math><mrow><mo>≈</mo><mn>0</mn></mrow></math>). Because the Jacobian of softargmax has entries <math><mrow><mfrac><mrow><mo>∂</mo><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub></mrow><mrow><mo>∂</mo><msub><mi>s</mi><mrow><mi>q</mi><mo>,</mo><mi>l</mi></mrow></msub></mrow></mfrac><mo>=</mo><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>(</mo><msub><mi>δ</mi><mrow><mi>k</mi><mi>l</mi></mrow></msub><mo>−</mo><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>l</mi></mrow></msub><mo>)</mo></mrow></math>, <strong>one-hot attention scores make <math><mrow><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>(</mo><mn>1</mn><mo>−</mo><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>)</mo><mo>→</mo><mn>0</mn></mrow></math> everywhere, starving <math><mi>Q</mi></math> and <math><mi>K</mi></math> of gradients</strong>! Dividing by <math><msqrt><msup><mi>D</mi><mtext>QK</mtext></msup></msqrt></math> restores unit logit variance regardless of head width. Toggle scaling off in the interactive lab below to witness this exact collapse firsthand.
+          </p>
+        </div>
+
+        <h3>Causal Masking, Attention Dropout, and <math><mrow><mi>O</mi><mo>(</mo><msup><mi>N</mi><mn>2</mn></msup><mo>)</mo></mrow></math> Quadratic Cost</h3>
+        <p>
+          In practice, the complete attention operator incorporates two standard extensions (<a href="#fig-att-complete">Figure 4.12</a>):
+        </p>
+        <ol>
+          <li><strong>Boolean masking (<math><mi>M</mi></math>) before normalization:</strong> Multiplying the exponentiated scores <math><mrow><mi>exp</mi><mo>(</mo><mi>Q</mi><msup><mi>K</mi><mo>⊤</mo></msup><mo>/</mo><msqrt><msup><mi>D</mi><mtext>QK</mtext></msup></msqrt><mo>)</mo></mrow></math> element-wise (<math><mo>⊙</mo></math>) by a binary mask <math><mrow><mi>M</mi><mo>∈</mo><msup><mrow><mo>{</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>}</mo></mrow><mrow><msup><mi>N</mi><mtext>Q</mtext></msup><mo>×</mo><msup><mi>N</mi><mtext>KV</mtext></msup></mrow></msup></mrow></math> prior to dividing by the row sum <math><msub><mo>∑</mo><mi>k</mi></msub></math> (equivalently, adding <math><mrow><mo>−</mo><mi>∞</mi></mrow></math> to masked logits before <code>softmax</code>) forces <math><mrow><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>=</mo><mn>0</mn></mrow></math> wherever <math><mrow><msub><mi>M</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>=</mo><mn>0</mn></mrow></math> while ensuring surviving weights in row <math><mi>q</mi></math> still sum to 1. In particular, setting <math><mi>M</mi></math> to <strong><math><mn>1</mn></math>s on and below the main diagonal (<math><mrow><mi>k</mi><mo>≤</mo><mi>q</mi></mrow></math>) and <math><mn>0</mn></math>s strictly above (<math><mrow><mi>k</mi><mo>&gt;</mo><mi>q</mi></mrow></math>)</strong> makes the operator <strong>causal</strong> (§3.2): output <math><msub><mi>Y</mi><mi>q</mi></msub></math> cannot peek at future tokens <math><mrow><mi>k</mi><mo>&gt;</mo><mi>q</mi></mrow></math>, enabling parallel single-pass autoregressive training!</li>
+          <li><strong>Attention dropout:</strong> Passing the normalized attention matrix <math><mi>A</mi></math> through a dropout layer (§4.5) right before multiplying by <math><mi>V</mi></math> randomly drops individual query–key links during training so the model does not over-rely on a single token connection.</li>
+        </ol>
+
+        <figure class="figure-card" id="fig-att-complete">
+          <svg viewBox="0 0 740 270" role="img" aria-label="Complete masked attention operator and Multi-Head Attention layer">
+            <defs>
+              <marker id="att-arr" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--text-muted)"/>
+              </marker>
+            </defs>
+
+            <!-- LEFT: Figure 4.12 Complete Attention Operator -->
+            <text x="175" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">Complete Attention Operator (Fig. 4.12)</text>
+            <g transform="translate(55, 34)">
+              <!-- Inputs Q, K, V -->
+              <text x="65" y="224" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Q</text>
+              <text x="135" y="224" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">K</text>
+              <text x="205" y="224" text-anchor="middle" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">V</text>
+
+              <!-- Transpose on K -->
+              <line x1="135" y1="208" x2="135" y2="194" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <rect x="123" y="172" width="24" height="22" rx="3" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="135" y="187" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--text-secondary)">⊤</text>
+
+              <!-- Q * K^T / sqrt(D) -->
+              <path d="M65,208 V154 H88" fill="none" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <path d="M135,172 V154 H112" fill="none" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <rect x="88" y="143" width="24" height="22" rx="3" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="100" y="158" text-anchor="middle" font-family="var(--font-mono)" font-size="13" fill="var(--text-primary)">×</text>
+
+              <!-- Masked softargmax brace -->
+              <path d="M36,136 C28,136 28,128 28,106 C28,98 22,98 22,98 C22,98 28,98 28,90 C28,68 28,60 36,60" fill="none" stroke="var(--text-secondary)" stroke-width="1.4"/>
+              <text x="16" y="95" text-anchor="end" font-family="var(--font-sans)" font-size="10.5" font-style="italic" fill="var(--text-secondary)">Masked</text>
+              <text x="16" y="108" text-anchor="end" font-family="var(--font-sans)" font-size="10.5" font-style="italic" fill="var(--text-secondary)">softargmax</text>
+
+              <!-- exp -->
+              <line x1="100" y1="143" x2="100" y2="134" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <rect x="76" y="114" width="48" height="20" rx="3" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="100" y="128" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--text-secondary)">exp</text>
+
+              <!-- Hadamard with M -->
+              <line x1="100" y1="114" x2="100" y2="106" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <rect x="86" y="86" width="28" height="20" rx="3" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="100" y="100" text-anchor="middle" font-family="var(--font-mono)" font-size="13" fill="var(--text-primary)">⊙</text>
+              <line x1="60" y1="96" x2="86" y2="96" stroke="var(--accent-warm)" stroke-width="1.5"/>
+              <text x="54" y="100" text-anchor="end" font-family="var(--font-math)" font-style="italic" font-size="13" fill="var(--accent-warm)" font-weight="700">M</text>
+
+              <!-- 1 / sum_k -->
+              <line x1="100" y1="86" x2="100" y2="78" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <rect x="74" y="58" width="52" height="20" rx="3" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="100" y="72" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--text-secondary)">1/Σ<tspan dy="3" font-size="8.5">k</tspan></text>
+
+              <!-- dropout -->
+              <line x1="100" y1="58" x2="100" y2="49" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <rect x="64" y="29" width="72" height="20" rx="3" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="100" y="43" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--text-secondary)">dropout</text>
+
+              <!-- A * V -> Y -->
+              <path d="M100,29 V11 H142" fill="none" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <text x="90" y="20" font-family="var(--font-math)" font-style="italic" font-size="13" fill="var(--accent)">A</text>
+              <path d="M205,208 V11 H166" fill="none" stroke="var(--text-muted)" stroke-width="1.4"/>
+              <rect x="142" y="0" width="24" height="22" rx="3" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="154" y="15" text-anchor="middle" font-family="var(--font-mono)" font-size="13" fill="var(--text-primary)">×</text>
+              <line x1="154" y1="0" x2="154" y2="-12" stroke="var(--text-muted)" stroke-width="1.4" marker-end="url(#att-arr)"/>
+              <text x="166" y="-5" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Y</text>
+            </g>
+
+            <line x1="348" y1="14" x2="348" y2="258" stroke="var(--border-subtle)" stroke-dasharray="4 4"/>
+
+            <!-- RIGHT: Figure 4.13 Multi-Head Attention Layer -->
+            <text x="545" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)">Multi-Head Attention Layer (Fig. 4.13)</text>
+            <g transform="translate(390, 38)">
+              <!-- Stacked H head cards -->
+              <rect x="18" y="64" width="234" height="92" rx="5" fill="var(--bg-canvas)" stroke="var(--border-strong)" opacity="0.6"/>
+              <rect x="28" y="72" width="234" height="92" rx="5" fill="var(--bg-canvas)" stroke="var(--border-strong)" opacity="0.8"/>
+              <rect x="38" y="80" width="234" height="92" rx="5" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.3"/>
+              <text x="8" y="168" font-family="var(--font-mono)" font-size="12" font-weight="700" fill="var(--accent)">×H</text>
+
+              <!-- Inside front head card -->
+              <rect x="50" y="88" width="210" height="28" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <text x="155" y="106" text-anchor="middle" font-family="var(--font-mono)" font-size="12" fill="var(--text-secondary)">att</text>
+
+              <!-- W_h^Q, W_h^K, W_h^V -->
+              <rect x="50" y="134" width="62" height="28" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/>
+              <text x="81" y="152" text-anchor="middle" font-family="var(--font-math)" font-size="12.5" fill="var(--text-primary)">×W<tspan dy="-4" font-size="9">Q</tspan><tspan dx="-7" dy="8" font-size="9">H</tspan></text>
+
+              <rect x="124" y="134" width="62" height="28" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/>
+              <text x="155" y="152" text-anchor="middle" font-family="var(--font-math)" font-size="12.5" fill="var(--text-primary)">×W<tspan dy="-4" font-size="9">K</tspan><tspan dx="-7" dy="8" font-size="9">H</tspan></text>
+
+              <rect x="198" y="134" width="62" height="28" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/>
+              <text x="229" y="152" text-anchor="middle" font-family="var(--font-math)" font-size="12.5" fill="var(--text-primary)">×W<tspan dy="-4" font-size="9">V</tspan><tspan dx="-7" dy="8" font-size="9">H</tspan></text>
+
+              <path d="M81,134v-18 M155,134v-18 M229,134v-18" stroke="var(--text-muted)" stroke-width="1.3"/>
+              <path d="M81,196v-34 M155,196v-34 M229,196v-34" stroke="var(--text-muted)" stroke-width="1.3"/>
+
+              <text x="81" y="213" text-anchor="middle" font-family="var(--font-math)" font-size="13.5" fill="var(--text-primary)">X<tspan dy="-5" font-size="9.5">Q</tspan></text>
+              <text x="155" y="213" text-anchor="middle" font-family="var(--font-math)" font-size="13.5" fill="var(--text-primary)">X<tspan dy="-5" font-size="9.5">K</tspan></text>
+              <text x="229" y="213" text-anchor="middle" font-family="var(--font-math)" font-size="13.5" fill="var(--text-primary)">X<tspan dy="-5" font-size="9.5">V</tspan></text>
+
+              <!-- Concatenation (Y_1 | ... | Y_H) -->
+              <line x1="115" y1="64" x2="115" y2="46" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#att-arr)"/>
+              <line x1="195" y1="80" x2="195" y2="46" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#att-arr)"/>
+              <text x="155" y="40" text-anchor="middle" font-family="var(--font-math)" font-size="13" fill="var(--text-primary)">(Y₁ | ⋯ | Y<tspan dy="3" font-size="9.5">H</tspan><tspan dy="-3">)</tspan></text>
+
+              <!-- Final projection W^O -->
+              <line x1="155" y1="26" x2="155" y2="18" stroke="var(--text-muted)" stroke-width="1.3"/>
+              <rect x="116" y="-8" width="78" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)"/>
+              <text x="155" y="9" text-anchor="middle" font-family="var(--font-math)" font-size="12.5" fill="var(--text-primary)">×W<tspan dy="-5" font-size="9">O</tspan></text>
+              <line x1="155" y1="-8" x2="155" y2="-22" stroke="var(--text-muted)" stroke-width="1.3" marker-end="url(#att-arr)"/>
+              <text x="170" y="-14" font-family="var(--font-math)" font-style="italic" font-size="14" fill="var(--text-primary)">Y</text>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figures 4.12 &amp; 4.13 (Fleuret pp. 93 &amp; 95):</strong> <em>Left:</em> Complete parameterless attention operator with pre-normalization boolean mask <math><mi>M</mi></math> (lower-triangular for causal models) and post-softargmax dropout. <em>Right:</em> <strong>Multi-Head Attention</strong> wraps <math><mi>H</mi></math> parallel attention heads with independent learned projections <math><mrow><msubsup><mi>W</mi><mi>h</mi><mtext>Q</mtext></msubsup><mo>,</mo><msubsup><mi>W</mi><mi>h</mi><mtext>K</mtext></msubsup><mo>,</mo><msubsup><mi>W</mi><mi>h</mi><mtext>V</mtext></msubsup></mrow></math>, concatenates their outputs along features, and mixes them via <math><msup><mi>W</mi><mtext>O</mtext></msup></math>.
+          </figcaption>
+        </figure>
+
+        <p>
+          <strong>The <math><mrow><mi>O</mi><mo>(</mo><msup><mi>N</mi><mn>2</mn></msup><mo>)</mo></mrow></math> sequence bottleneck:</strong> Because <math><mrow><mi>Q</mi><msup><mi>K</mi><mo>⊤</mo></msup></mrow></math> evaluates a dot product for every <math><mrow><mo>(</mo><mi>q</mi><mo>,</mo><mi>k</mi><mo>)</mo></mrow></math> pair, both the FLOP count (<math><mrow><mo>∼</mo><mn>2</mn><msup><mi>N</mi><mn>2</mn></msup><msup><mi>D</mi><mtext>QK</mtext></msup><mo>+</mo><mn>2</mn><msup><mi>N</mi><mn>2</mn></msup><msup><mi>D</mi><mtext>V</mtext></msup></mrow></math>) and the size of the <math><mrow><mi>N</mi><mo>×</mo><mi>N</mi></mrow></math> attention matrix <math><mi>A</mi></math> grow <strong>quadratically with sequence length <math><mi>N</mi></math></strong>! Processing contexts of tens or hundreds of thousands of tokens makes naive <math><mrow><mi>N</mi><mo>×</mo><mi>N</mi></mrow></math> materialization prohibitively expensive. Two major lines of research tackle this bottleneck: (1) hybrid <strong>local window + sparse global attention</strong> patterns such as Longformer [Beltagy et al., 2020], and (2) <strong>linearized attention</strong> [Katharopoulos et al., 2020], which replaces <math><mrow><mi>exp</mi><mo>(</mo><msub><mi>Q</mi><mi>q</mi></msub><mo>⋅</mo><msub><mi>K</mi><mi>k</mi></msub><mo>)</mo></mrow></math> with a factorizable kernel <math><mrow><mi>ϕ</mi><mo>(</mo><msub><mi>Q</mi><mi>q</mi></msub><mo>)</mo><mo>⋅</mo><mi>ϕ</mi><mo>(</mo><msub><mi>K</mi><mi>k</mi></msub><mo>)</mo></mrow></math> so matrix associativity turns <math><mrow><mrow><mo>(</mo><mi>ϕ</mi><mo>(</mo><mi>Q</mi><mo>)</mo><mi>ϕ</mi><msup><mrow><mo>(</mo><mi>K</mi><mo>)</mo></mrow><mo>⊤</mo></msup><mo>)</mo></mrow><mi>V</mi></mrow></math> (<math><mrow><mi>O</mi><mo>(</mo><msup><mi>N</mi><mn>2</mn></msup><mi>D</mi><mo>)</mo></mrow></math>) into <math><mrow><mi>ϕ</mi><mo>(</mo><mi>Q</mi><mo>)</mo><mrow><mo>(</mo><mi>ϕ</mi><msup><mrow><mo>(</mo><mi>K</mi><mo>)</mo></mrow><mo>⊤</mo></msup><mi>V</mi><mo>)</mo></mrow></mrow></math> in <strong><math><mrow><mi>O</mi><mo>(</mo><mi>N</mi><msup><mi>D</mi><mn>2</mn></msup><mo>)</mo></mrow></math> linear time</strong>!
+        </p>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 3: SCALED DOT-PRODUCT ATTENTION & CAUSAL MASK LAB -->
+        <section class="sandbox" id="att-lab" aria-label="Interactive Scaled Dot-Product Attention and Causal Mask Lab">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Scaled Dot-Product Attention &amp; Causal Mask <math><mi>M</mi></math></h3>
+            <span class="sandbox__hint">Click any query row on the <math><mrow><mn>9</mn><mo>×</mo><mn>9</mn></mrow></math> matrix <math><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub></math> (e.g. <code>"it"</code> at row 6) and toggle Causal Mask or Scaling</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Attention mask and scaling toggles">
+            <button type="button" class="preset-btn" id="att-btn-causal" aria-pressed="true">Causal Mask M (k ≤ q)</button>
+            <button type="button" class="preset-btn" id="att-btn-scale" aria-pressed="true">1/√D^QK Scaling (D^QK = 64)</button>
+            <button type="button" class="preset-btn" id="att-btn-pronoun">Inspect Query "it" (q = 6)</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap" style="aspect-ratio: 16 / 9.5;">
+            <canvas id="att-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Selected Query (<math><mi>q</mi></math>)</span>
+              <span class="metric-box__value" id="att-met-query">"it" (q=6)</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Top Attended Key (<math><msup><mi>k</mi><mo>*</mo></msup></math>)</span>
+              <span class="metric-box__value" id="att-met-top">"mouse" (0.48)</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Row Logit Std-Dev</span>
+              <span class="metric-box__value" id="att-met-std">1.05</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Softargmax Jacobian Health</span>
+              <span class="metric-box__value" id="att-met-grad">Healthy</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Selected Query Index (<math><mi>q</mi></math>)</span>
+                <span class="control-group__val" id="att-val-q">6 ("it")</span>
+              </span>
+              <input type="range" id="att-ctrl-q" min="0" max="8" step="1" value="6">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Extra Logit Gain / Sharpness (<math><mi>α</mi></math>)</span>
+                <span class="control-group__val" id="att-val-temp">1.0×</span>
+              </span>
+              <input type="range" id="att-ctrl-temp" min="0.4" max="3.0" step="0.1" value="1.0">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h3 id="multi-head-attention">Multi-Head Attention, Self vs. Cross-Attention, and Permutation Symmetries</h3>
+        <p>
+          A single parameterless attention call <math><mrow><mtext>att</mtext><mo>(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo></mrow></math> has two limitations: it embeds no trainable weights to adapt what "query" and "key" similarity means, and each query token can form only <em>one</em> convex combination of values per layer (whereas a word simultaneously needs syntactic subject-verb links, pronoun coreference links, and local adjacency links).
+        </p>
+        <p>
+          The <strong>Multi-Head Attention (MHA) layer</strong> (<a href="#fig-att-complete">Figure 4.13</a>, right) solves both by running <strong><math><mi>H</mi></math> independent attention subspaces ("heads") in parallel</strong>. Given hyper-parameters <math><mi>H</mi></math> (number of heads), model width <math><mi>D</mi></math>, key/query width <math><msup><mi>D</mi><mtext>QK</mtext></msup></math>, and value width <math><msup><mi>D</mi><mtext>V</mtext></msup></math> (conventionally chosen as <math><mrow><msup><mi>D</mi><mtext>QK</mtext></msup><mo>=</mo><msup><mi>D</mi><mtext>V</mtext></msup><mo>=</mo><mi>D</mi><mo>/</mo><mi>H</mi></mrow></math> so total compute matches a single full-width head!), MHA owns four trainable parameter tensors:
+        </p>
+        <ul>
+          <li><math><msup><mi>W</mi><mtext>Q</mtext></msup></math> of shape <math><mrow><mi>H</mi><mo>×</mo><mi>D</mi><mo>×</mo><msup><mi>D</mi><mtext>QK</mtext></msup></mrow></math> and <math><msup><mi>W</mi><mtext>K</mtext></msup></math> of shape <math><mrow><mi>H</mi><mo>×</mo><mi>D</mi><mo>×</mo><msup><mi>D</mi><mtext>QK</mtext></msup></mrow></math>,</li>
+          <li><math><msup><mi>W</mi><mtext>V</mtext></msup></math> of shape <math><mrow><mi>H</mi><mo>×</mo><mi>D</mi><mo>×</mo><msup><mi>D</mi><mtext>V</mtext></msup></mrow></math>, and</li>
+          <li>an output aggregation matrix <math><msup><mi>W</mi><mtext>O</mtext></msup></math> of shape <math><mrow><mi>H</mi><msup><mi>D</mi><mtext>V</mtext></msup><mo>×</mo><mi>D</mi></mrow></math>.</li>
+        </ul>
+        <p>
+          Given three input sequences <math><mrow><msup><mi>X</mi><mtext>Q</mtext></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><msup><mi>N</mi><mtext>Q</mtext></msup><mo>×</mo><mi>D</mi></mrow></msup></mrow></math>, <math><mrow><msup><mi>X</mi><mtext>K</mtext></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><msup><mi>N</mi><mtext>KV</mtext></msup><mo>×</mo><mi>D</mi></mrow></msup></mrow></math>, and <math><mrow><msup><mi>X</mi><mtext>V</mtext></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><msup><mi>N</mi><mtext>KV</mtext></msup><mo>×</mo><mi>D</mi></mrow></msup></mrow></math>, each head <math><mrow><mi>h</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>H</mi><mo>}</mo></mrow></math> projects its inputs and attends independently, after which all <math><mi>H</mi></math> outputs are concatenated along features (<math><mrow><msup><mi>N</mi><mtext>Q</mtext></msup><mo>×</mo><mi>H</mi><msup><mi>D</mi><mtext>V</mtext></msup></mrow></math>) and mixed per token by <math><msup><mi>W</mi><mtext>O</mtext></msup></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>Y</mi><mi>h</mi></msub>
+            <mo>=</mo>
+            <mtext>att</mtext><mrow><mo>(</mo><msup><mi>X</mi><mtext>Q</mtext></msup><msubsup><mi>W</mi><mi>h</mi><mtext>Q</mtext></msubsup><mo>,</mo><mspace width="0.25em"></mspace><msup><mi>X</mi><mtext>K</mtext></msup><msubsup><mi>W</mi><mi>h</mi><mtext>K</mtext></msubsup><mo>,</mo><mspace width="0.25em"></mspace><msup><mi>X</mi><mtext>V</mtext></msup><msubsup><mi>W</mi><mi>h</mi><mtext>V</mtext></msubsup><mo>)</mo></mrow>
+            <mo>,</mo>
+            <mspace width="1.6em"></mspace>
+            <mi>Y</mi>
+            <mo>=</mo>
+            <mrow><mo>(</mo><msub><mi>Y</mi><mn>1</mn></msub><mo>∣</mo><mo>⋯</mo><mo>∣</mo><msub><mi>Y</mi><mi>H</mi></msub><mo>)</mo></mrow><msup><mi>W</mi><mtext>O</mtext></msup>
+            <mo>∈</mo>
+            <msup><mi>ℝ</mi><mrow><msup><mi>N</mi><mtext>Q</mtext></msup><mo>×</mo><mi>D</mi></mrow></msup><mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          How <math><mrow><mo>(</mo><msup><mi>X</mi><mtext>Q</mtext></msup><mo>,</mo><msup><mi>X</mi><mtext>K</mtext></msup><mo>,</mo><msup><mi>X</mi><mtext>V</mtext></msup><mo>)</mo></mrow></math> are wired defines the two fundamental Transformer blocks (§5.3):
+        </p>
+        <ul>
+          <li><strong>Self-attention blocks:</strong> <math><mrow><msup><mi>X</mi><mtext>Q</mtext></msup><mo>=</mo><msup><mi>X</mi><mtext>K</mtext></msup><mo>=</mo><msup><mi>X</mi><mtext>V</mtext></msup><mo>=</mo><mi>X</mi></mrow></math>—every token in a single sequence queries and aggregates information from all other tokens in that same sequence.</li>
+          <li><strong>Cross-attention blocks:</strong> <math><msup><mi>X</mi><mtext>Q</mtext></msup></math> comes from one stream (e.g., a translation decoder or an image diffusion U-Net) while <math><mrow><msup><mi>X</mi><mtext>K</mtext></msup><mo>=</mo><msup><mi>X</mi><mtext>V</mtext></msup></mrow></math> comes from a second conditioning stream (e.g., an encoded source sentence or a text prompt).</li>
+        </ul>
+        <p>
+          Finally, pause to appreciate a striking algebraic symmetry of unmasked attention: <strong>both <math><mrow><mtext>att</mtext><mo>(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo></mrow></math> and Multi-Head Attention are strictly <em>invariant</em> to any simultaneous permutation <math><mi>π</mi></math> of the key and value rows</strong> (reordering <math><mrow><mo>(</mo><msub><mi>K</mi><mi>k</mi></msub><mo>,</mo><msub><mi>V</mi><mi>k</mi></msub><mo>)</mo></mrow></math> merely reorders terms inside the commutative sums <math><mrow><msub><mo>∑</mo><mi>l</mi></msub><mi>exp</mi><mo>(</mo><mo>⋯</mo><mo>)</mo></mrow></math> and <math><mrow><msub><mo>∑</mo><mi>k</mi></msub><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><msub><mi>V</mi><mi>k</mi></msub></mrow></math>, leaving <math><mi>Y</mi></math> completely unchanged!), and <strong>strictly <em>equivariant</em> to any permutation <math><mi>σ</mi></math> of the query rows</strong> (<math><mrow><mtext>att</mtext><mo>(</mo><mi>σ</mi><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo><mo>=</mo><mi>σ</mi><mspace width="0.15em"></mspace><mtext>att</mtext><mo>(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo></mrow></math>). Unmasked self-attention is therefore natively a <em>set operator</em>—completely blind to sequential order unless we inject position explicitly (§4.10)!
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="token-embedding">4.9 Token Embedding</h2>
+        <p>
+          Neural network layers operate on continuous real-valued vectors, yet text tokenizers (§3.2), categorical variables, and quantized codebooks represent inputs as discrete integer IDs from a finite vocabulary <math><mrow><mo>{</mo><mn>0</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>N</mi><mo>−</mo><mn>1</mn><mo>}</mo></mrow></math>. How do we bridge discrete symbols into continuous <math><msup><mi>ℝ</mi><mi>D</mi></msup></math> space?
+        </p>
+        <p>
+          An <strong>embedding layer</strong> implements a direct trainable lookup table parameterized by two hyper-parameters—the vocabulary size <math><mi>N</mi></math> and embedding dimension <math><mi>D</mi></math>—and a single trainable weight matrix <math><mrow><mi>M</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>N</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math>. Given an arbitrary tensor <math><mi>X</mi></math> of integer indices of shape <math><mrow><msub><mi>D</mi><mn>1</mn></msub><mo>×</mo><mo>⋯</mo><mo>×</mo><msub><mi>D</mi><mi>K</mi></msub></mrow></math> with entries in <math><mrow><mo>{</mo><mn>0</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>N</mi><mo>−</mo><mn>1</mn><mo>}</mo></mrow></math>, it returns a real-valued tensor <math><mi>Y</mi></math> of shape <math><mrow><msub><mi>D</mi><mn>1</mn></msub><mo>×</mo><mo>⋯</mo><mo>×</mo><msub><mi>D</mi><mi>K</mi></msub><mo>×</mo><mi>D</mi></mrow></math> by fetching row <math><mrow><mi>X</mi><mo>[</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>d</mi><mi>K</mi></msub><mo>]</mo></mrow></math> of <math><mi>M</mi></math> at every coordinate:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mo>∀</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>d</mi><mi>K</mi></msub><mo>,</mo><mspace width="1.2em"></mspace>
+            <mi>Y</mi><mo>[</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>d</mi><mi>K</mi></msub><mo>]</mo>
+            <mo>=</mo>
+            <mi>M</mi><mrow><mo>[</mo><mi>X</mi><mo>[</mo><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>d</mi><mi>K</mi></msub><mo>]</mo><mo>]</mo></mrow><mo>.</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Algebraically, indexing row <math><mi>n</mi></math> of <math><mi>M</mi></math> is 100% identical to multiplying a <math><mi>N</mi></math>-dimensional one-hot vector <math><mrow><msub><mi>e</mi><mi>n</mi></msub><mo>=</mo><mo>(</mo><mn>0</mn><mo>,</mo><mo>…</mo><mo>,</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mn>0</mn><mo>)</mo></mrow></math> by <math><mi>M</mi></math> (<math><mrow><msubsup><mi>e</mi><mi>n</mi><mo>⊤</mo></msubsup><mi>M</mi><mo>=</mo><mi>M</mi><mo>[</mo><mi>n</mi><mo>]</mo></mrow></math>)—so gradients propagate into the accessed rows of <math><mi>M</mi></math> seamlessly during backpropagation, while avoiding a wasteful <math><mrow><mi>O</mi><mo>(</mo><mi>N</mi><mi>D</mi><mo>)</mo></mrow></math> dense matrix multiplication over <math><mrow><mi>N</mi><mo>≈</mo><mn>100,000</mn></mrow></math> zeros!
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="positional-encoding">4.10 Positional Encoding</h2>
+        <p>
+          Compare how our three core architectural families treat coordinate indices:
+        </p>
+        <ul>
+          <li>A <strong>fully connected layer</strong> assigns a dedicated weight <math><msub><mi>W</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></math> to every specific input index <math><mi>j</mi></math> and output index <math><mi>i</mi></math>—it knows absolute position completely, at the cost of zero translation invariance.</li>
+          <li><strong>Convolutional layers</strong> and <strong>Multi-Head Attention layers</strong> reuse the exact same local or global operator everywhere—making them <strong>completely oblivious to absolute position</strong>!</li>
+        </ul>
+        <p>
+          While position blindness provides a prized inductive bias on stationary textures, many tasks genuinely require position awareness: natural scenes are not vertically stationary (sky sits at the top, roads at the bottom during image synthesis), and in natural language <em>"Dog bites man"</em> and <em>"Man bites dog"</em> contain the exact same multiset of words—so an unmasked Transformer without position cues would output the exact same set of vectors for both sentences!
+        </p>
+        <p>
+          The universal remedy is to add (or concatenate) to every token or patch feature vector at index <math><mi>t</mi></math> a <strong>positional encoding</strong> vector <math><mrow><mtext>pos-enc</mtext><mo>[</mo><mi>t</mi><mo>]</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> that depends solely on its coordinate <math><mi>t</mi></math>. Positional encodings can be <strong>learned</strong> like an ordinary embedding table of shape <math><mrow><msub><mi>T</mi><mi>max</mi></msub><mo>×</mo><mi>D</mi></mrow></math> (as in GPT and ViT, §5.3), or defined <strong>analytically</strong> without adding parameters.
+        </p>
+
+        <h3>Sinusoidal Positional Encoding: Multi-Frequency Clocks &amp; Relative Shifts</h3>
+        <p>
+          In the original Transformer, Vaswani et al. [2017] encoded sequence index <math><mi>t</mi></math> across feature dimensions <math><mrow><mi>d</mi><mo>∈</mo><mo>{</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>D</mi><mo>−</mo><mn>1</mn><mo>}</mo></mrow></math> using interleaved sines and cosines whose wavelengths progress geometrically from <math><mrow><mn>2</mn><mi>π</mi></mrow></math> up to <math><mrow><mn>2</mn><mi>π</mi><mi>T</mi></mrow></math> (with <math><mrow><mi>T</mi><mo>=</mo><msup><mn>10</mn><mn>4</mn></msup></mrow></math>):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mtext>pos-enc</mtext><mo>[</mo><mi>t</mi><mo>,</mo><mi>d</mi><mo>]</mo>
+            <mo>=</mo>
+            <mo>{</mo>
+            <mtable columnalign="left left" rowspacing="0.5em">
+              <mtr>
+                <mtd><mi>sin</mi><mrow><mo>(</mo><mfrac><mi>t</mi><msup><mi>T</mi><mrow><mi>d</mi><mo>/</mo><mi>D</mi></mrow></msup></mfrac><mo>)</mo></mrow></mtd>
+                <mtd><mtext>if </mtext><mi>d</mi><mo>∈</mo><mn>2</mn><mi>ℕ</mi><mspace width="0.5em"></mspace><mtext>(even coordinates)</mtext><mo>,</mo></mtd>
+              </mtr>
+              <mtr>
+                <mtd><mi>cos</mi><mrow><mo>(</mo><mfrac><mi>t</mi><msup><mi>T</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo><mo>/</mo><mi>D</mi></mrow></msup></mfrac><mo>)</mo></mrow></mtd>
+                <mtd><mtext>otherwise (odd coordinates)</mtext><mo>,</mo></mtd>
+              </mtr>
+            </mtable>
+            <mspace width="1.4em"></mspace>
+            <mi>T</mi><mo>=</mo><msup><mn>10</mn><mn>4</mn></msup><mo>.</mo>
+          </mrow>
+        </math>
+
+        <div class="callout callout--modern">
+          <p class="callout__title">Geometric Intuition: Continuous Clock Hands &amp; Linear Relative Offsets</p>
+          <p>
+            Why pair <math><mrow><mo>(</mo><mi>sin</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mi>t</mi><mo>)</mo><mo>,</mo><mi>cos</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mi>t</mi><mo>)</mo><mo>)</mo></mrow></math> with frequencies <math><mrow><msub><mi>ω</mi><mi>k</mi></msub><mo>=</mo><msup><mn>10000</mn><mrow><mo>−</mo><mn>2</mn><mi>k</mi><mo>/</mo><mi>D</mi></mrow></msup></mrow></math> instead of simply appending a single scalar <math><mi>t</mi></math> or normalized <math><mrow><mi>t</mi><mo>/</mo><msub><mi>T</mi><mi>max</mi></msub></mrow></math>?
+          </p>
+          <ul>
+            <li><strong>Bounded norm &amp; multi-scale resolution:</strong> Raw integers <math><mi>t</mi></math> grow unboundedly and swamp token embeddings, while <math><mrow><mi>t</mi><mo>/</mo><msub><mi>T</mi><mi>max</mi></msub></mrow></math> changes step size whenever sequence length changes. Each <math><mrow><mo>(</mo><mi>sin</mi><mo>,</mo><mi>cos</mi><mo>)</mo></mrow></math> pair traces a unit circle at a distinct speed—like the millisecond, second, minute, and hour hands of an analog clock (a continuous cousin of binary bit-planes!). Low dimensions (<math><mrow><mi>d</mi><mo>=</mo><mn>0</mn><mo>,</mo><mn>1</mn></mrow></math>) spin rapidly to distinguish adjacent words <math><mi>t</mi></math> vs. <math><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></math>; high dimensions (<math><mrow><mi>d</mi><mo>≈</mo><mi>D</mi></mrow></math>) drift slowly across thousands of tokens without wrapping around.</li>
+            <li><strong>Relative offsets become fixed linear rotations!</strong> By elementary angle-addition identities, shifting any position <math><mi>t</mi></math> by a constant relative offset <math><mi>Δ</mi></math> acts on every <math><mrow><mn>2</mn><mo>×</mo><mn>2</mn></mrow></math> pair as a <em>position-independent orthogonal rotation matrix</em> <math><msub><mi>R</mi><mrow><mi>k</mi><mo>,</mo><mi>Δ</mi></mrow></msub></math>:
+              <math display="block">
+                <mrow>
+                  <mrow><mo>(</mo><mtable><mtr><mtd><mi>sin</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mo>(</mo><mi>t</mi><mo>+</mo><mi>Δ</mi><mo>)</mo><mo>)</mo></mtd></mtr><mtr><mtd><mi>cos</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mo>(</mo><mi>t</mi><mo>+</mo><mi>Δ</mi><mo>)</mo><mo>)</mo></mtd></mtr></mtable><mo>)</mo></mrow>
+                  <mo>=</mo>
+                  <mrow><mo>(</mo><mtable><mtr><mtd><mi>cos</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mi>Δ</mi><mo>)</mo></mtd><mtd><mi>sin</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mi>Δ</mi><mo>)</mo></mtd></mtr><mtr><mtd><mo>−</mo><mi>sin</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mi>Δ</mi><mo>)</mo></mtd><mtd><mi>cos</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mi>Δ</mi><mo>)</mo></mtd></mtr></mtable><mo>)</mo></mrow>
+                  <mrow><mo>(</mo><mtable><mtr><mtd><mi>sin</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mi>t</mi><mo>)</mo></mtd></mtr><mtr><mtd><mi>cos</mi><mo>(</mo><msub><mi>ω</mi><mi>k</mi></msub><mi>t</mi><mo>)</mo></mtd></mtr></mtable><mo>)</mo></mrow><mo>.</mo>
+                </mrow>
+              </math>
+              Consequently, a query projection <math><msubsup><mi>W</mi><mi>h</mi><mtext>Q</mtext></msubsup></math> inside an attention head can learn to attend specifically to "the token <math><mrow><mi>Δ</mi><mo>=</mo><mn>2</mn></mrow></math> steps behind me" at <em>any</em> absolute index <math><mi>t</mi></math> via a single linear transformation—an insight later refined directly into Rotary Position Embeddings (RoPE) in modern LLMs!
+            </li>
+          </ul>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="checkpoints">Quick Intuition Checkpoints</h2>
+
+        <details class="qa-card">
+          <summary>1. A <math><mrow><mn>2</mn><mtext>D</mtext></mrow></math> convolutional layer maps <math><mrow><mi>D</mi><mo>=</mo><mn>64</mn></mrow></math> input channels to <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>=</mo><mn>128</mn></mrow></math> output channels with a <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> kernel, padding <math><mrow><mi>p</mi><mo>=</mo><mn>2</mn></mrow></math>, stride <math><mrow><mi>s</mi><mo>=</mo><mn>2</mn></mrow></math>, and dilation <math><mrow><mi>d</mi><mo>=</mo><mn>2</mn></mrow></math> on a <math><mrow><mn>64</mn><mo>×</mo><mn>32</mn><mo>×</mo><mn>32</mn></mrow></math> input. What are the output shape and exact trainable parameter count?</summary>
+          <p>
+            First, dilation <math><mrow><mi>d</mi><mo>=</mo><mn>2</mn></mrow></math>, padding <math><mrow><mi>p</mi><mo>=</mo><mn>2</mn></mrow></math>, and stride <math><mrow><mi>s</mi><mo>=</mo><mn>2</mn></mrow></math> do <em>not</em> change the number of trainable weights! Each of the <math><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>=</mo><mn>128</mn></mrow></math> filters has shape <math><mrow><mn>64</mn><mo>×</mo><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> plus 1 scalar bias: <math><mrow><mn>128</mn><mo>×</mo><mo>(</mo><mn>64</mn><mo>×</mo><mn>9</mn><mo>+</mo><mn>1</mn><mo>)</mo><mo>=</mo><mn>128</mn><mo>×</mo><mn>577</mn><mo>=</mo><mn>73,856</mn></mrow></math> parameters. Second, the dilated kernel spans <math><mrow><mi>d</mi><mo>(</mo><mi>K</mi><mo>−</mo><mn>1</mn><mo>)</mo><mo>+</mo><mn>1</mn><mo>=</mo><mn>2</mn><mo>(</mo><mn>2</mn><mo>)</mo><mo>+</mo><mn>1</mn><mo>=</mo><mn>5</mn></mrow></math> positions, so each spatial dimension becomes <math><mrow><msup><mi>H</mi><mo>′</mo></msup><mo>=</mo><mo>⌊</mo><mo>(</mo><mn>32</mn><mo>+</mo><mn>2</mn><mo>(</mo><mn>2</mn><mo>)</mo><mo>−</mo><mn>4</mn><mo>−</mo><mn>1</mn><mo>)</mo><mo>/</mo><mn>2</mn><mo>⌋</mo><mo>+</mo><mn>1</mn><mo>=</mo><mo>⌊</mo><mn>31</mn><mo>/</mo><mn>2</mn><mo>⌋</mo><mo>+</mo><mn>1</mn><mo>=</mo><mn>16</mn></mrow></math>, giving output shape <strong><math><mrow><mn>128</mn><mo>×</mo><mn>16</mn><mo>×</mo><mn>16</mn></mrow></math></strong>.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>2. Why does a convolutional layer immediately followed by Batch Normalization usually omit its bias vector <math><mi>b</mi></math> in production architectures like ResNet?</summary>
+          <p>
+            Adding a channel-wise bias <math><msub><mi>b</mi><mi>d</mi></msub></math> shifts every activation in channel <math><mi>d</mi></math> by the exact same constant <math><msub><mi>b</mi><mi>d</mi></msub></math>. BatchNorm's very first operation computes the channel mean <math><mrow><msub><mover><mi>m</mi><mo>^</mo></mover><mi>d</mi></msub></mrow></math> across <math><mrow><mo>(</mo><mi>b</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi><mo>)</mo></mrow></math>—which shifts by <math><mrow><mo>+</mo><msub><mi>b</mi><mi>d</mi></msub></mrow></math>—and immediately subtracts <math><mrow><msub><mi>x</mi><mrow><mi>b</mi><mo>,</mo><mi>d</mi><mo>,</mo><mi>h</mi><mo>,</mo><mi>w</mi></mrow></msub><mo>−</mo><msub><mover><mi>m</mi><mo>^</mo></mover><mi>d</mi></msub></mrow></math>, canceling <math><msub><mi>b</mi><mi>d</mi></msub></math> identically to zero (with zero gradient <math><mrow><msub><mo>∇</mo><mi>b</mi></msub><mi>ℓ</mi><mo>=</mo><mn>0</mn></mrow></math>)! BatchNorm's own learned <math><msub><mi>β</mi><mi>d</mi></msub></math> parameter provides the post-normalization shift instead.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>3. Suppose you shuffle the tokens <math><mrow><msub><mi>X</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mi>T</mi></msub></mrow></math> fed into an <em>unmasked</em> Transformer encoder that lacks positional encodings. What happens to its output sequence <math><mrow><msub><mi>Z</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Z</mi><mi>T</mi></msub></mrow></math>?</summary>
+          <p>
+            Every component inside the encoder—token embeddings (§4.9), LayerNorm (§4.6), token-wise MLPs (§4.2–4.3), residual sums (§4.7), and unmasked Multi-Head Self-Attention (§4.8, which is invariant in <math><mrow><mi>K</mi><mo>,</mo><mi>V</mi></mrow></math> and equivariant in <math><mi>Q</mi></math>)—is <strong>strictly permutation-equivariant</strong> along the sequence axis! Shuffling the input tokens by permutation <math><mi>π</mi></math> produces the <em>exact</em> same output vectors merely reordered by <math><mi>π</mi></math>. Only positional encodings (§4.10) or position-dependent attention masks break this set symmetry.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>4. During training with Dropout (<math><mrow><mi>p</mi><mo>=</mo><mn>0.2</mn></mrow></math>), why do modern frameworks scale surviving activations by <math><mrow><mfrac><mn>1</mn><mrow><mn>1</mn><mo>−</mo><mi>p</mi></mrow></mfrac><mo>=</mo><mn>1.25</mn></mrow></math> during training rather than scaling weights by <math><mrow><mn>0.8</mn></mrow></math> at test time?</summary>
+          <p>
+            Mathematically both keep <math><mrow><mi>𝔼</mi><mo>[</mo><msup><mi>Y</mi><mtext>train</mtext></msup><mo>]</mo><mo>=</mo><msup><mi>Y</mi><mtext>test</mtext></msup></mrow></math>, so downstream linear and non-linear layers see consistent activation magnitudes across train and test. Engineering-wise, <strong>inverted scaling (<math><mrow><mfrac><mn>1</mn><mrow><mn>1</mn><mo>−</mo><mi>p</mi></mrow></mfrac></mrow></math> at train time)</strong> leaves the inference graph 100% untouched: Dropout simply compiles out to a zero-cost identity no-op at deployment, even if <math><mi>p</mi></math> was scheduled dynamically during training!
+          </p>
+        </details>
+
+        <nav class="chapter-nav" aria-label="Chapter pagination">
+          <a href="03-training.html">← Chapter 3 · Training</a>
+          <a href="05-architectures.html">Next: Chapter 5 · Architectures →</a>
+        </nav>
+
+        <footer class="site-footer">
+          <p>
+            Adapted and expanded from Chapter 4 (pp. 59–100) of <em>The Little Book of Deep Learning</em> (v1.3) by François Fleuret (<a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">official PDF</a>). Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.
+          </p>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/ch04-widgets.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ch. 8 The Compute Schism — The Little Book of Deep Learning</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+  <div class="progress-bar" aria-hidden="true">
+    <div id="progress-fill" class="progress-bar__fill"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="../index.html">
+        <span>← Contents</span>
+        <span class="brand__badge">Part III · Ch. 8</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell page-shell--with-toc">
+    <aside class="sidebar-toc" aria-label="Chapter sections">
+      <p class="sidebar-toc__title">On this page</p>
+      <ul class="sidebar-toc__list">
+        <li><a href="#great-divide">Frontier scale vs. local deployment</a></li>
+        <li><a href="#prompt-engineering">8.1 Prompt engineering</a></li>
+        <li><a href="#context-and-priors">↳ Priors &amp; quadratic context</a></li>
+        <li><a href="#chain-of-thought">↳ Chain-of-thought (Fig. 8.1)</a></li>
+        <li><a href="#rag">↳ Retrieval-augmented generation</a></li>
+        <li><a href="#quantization">8.2 Quantization</a></li>
+        <li><a href="#inference-averaging">↳ Single-stream wall &amp; averaging</a></li>
+        <li><a href="#ptq-pareto">↳ PTQ &amp; Llama Pareto (Fig. 8.2)</a></li>
+        <li><a href="#q4-1-format">↳ Exact Q4_1 byte layout</a></li>
+        <li><a href="#q41-lab">Interactive: Q4_1 block quantizer</a></li>
+        <li><a href="#qat">↳ Quantization-aware training</a></li>
+        <li><a href="#adapters">8.3 Adapters (LoRA &amp; QLoRA)</a></li>
+        <li><a href="#lora-math">↳ Low-rank math &amp; zero-B init</a></li>
+        <li><a href="#qlora">↳ Optimizer states, folding &amp; QLoRA</a></li>
+        <li><a href="#vram-lab">Interactive: Local VRAM planner</a></li>
+        <li><a href="#model-merging">8.4 Model merging</a></li>
+        <li><a href="#task-arithmetic">↳ Task arithmetic &amp; basins</a></li>
+        <li><a href="#interference-evolution">↳ TIES, DARE &amp; layer evolution</a></li>
+        <li><a href="#checkpoints">Intuition checkpoints</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <article class="prose">
+        <div class="chapter-kicker">Part III: Applications · Chapter 8 (Fleuret pp. 149–160)</div>
+        <h1>The Compute Schism</h1>
+        <p class="chapter-Lead">
+          Scale is the primary engine of modern deep learning performance—and as we saw in §3.7, frontier <strong>Large Language Models (LLMs)</strong> demand memory footprints and floating-point budgets orders of magnitude beyond any consumer machine. Yet a quiet Counter-Reformation in algorithms now lets a single laptop or workstation run, specialize, and recombine those very same foundation models locally.
+        </p>
+
+        <section class="calibration-card" aria-label="Chapter adaptation summary">
+          <div class="calibration-card__header">
+            <span>Full-Depth Edition · Chapter 8</span>
+            <span class="calibration-pill">Full Book Scope + Structural &amp; Systems Math</span>
+          </div>
+          <div class="calibration-card__grid">
+            <div>
+              <strong>Complete Book Coverage:</strong> Hyperscale vs. local divide, Prompt Engineering, expert conditioning, quadratic context limits, Chain-of-Thought (Fig. 8.1), RAG, single-stream Quantization, <code>llama.cpp</code> mixed sensitivity (Fig. 8.2), exact <code>Q4_1</code> 20-byte block math, QAT &amp; 1.58-bit LLMs, LoRA &amp; QLoRA adapters, and Task Arithmetic / evolutionary Model Merging.
+            </div>
+            <div>
+              <strong>Widened Explanations:</strong> Why intermediate CoT tokens expand Transformer circuit depth, variance-cancellation math in quantized dot products, why <math><mrow><mi>A</mi><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>)</mo><mo>,</mo><mspace width="0.2em"></mspace><mi>B</mi><mo>=</mo><mn>0</mn></mrow></math> avoids saddle points at step 1, Adam's 12–16 byte/param tax, and mode connectivity in weight space.
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="great-divide">Frontier Pre-Training vs. Frugal Deployment</h2>
+        <p>
+          Modern deep learning has split along a stark hardware fault line—the <strong>compute schism</strong>. On one side sits <em>frontier pre-training</em>: fitting a foundation model from scratch over trillions of internet tokens (§3.7, §3.8) requires thousands of high-end data-center accelerators wired together over ultra-fast interconnects for months, consuming megawatt-hours of electricity and tens of millions of dollars. Only large technology corporations, sovereign labs, and public supercomputing consortia can mount such runs.
+        </p>
+        <p>
+          On the other side sits almost every real-world practitioner, researcher, clinic, and enterprise wanting to <em>use</em> or <em>customize</em> those models. Delegating every query to a remote commercial API is often unacceptable for three concrete engineering reasons:
+        </p>
+        <ul>
+          <li><strong>Confidentiality &amp; data sovereignty:</strong> Hospitals processing patient charts, law firms reviewing contracts, and engineering teams analyzing proprietary codebases frequently cannot transmit raw prompts to third-party servers.</li>
+          <li><strong>Predictable cost at scale:</strong> Per-token API billing compounds rapidly under high-volume document processing or agentic loops compared to amortizing a fixed local GPU.</li>
+          <li><strong>Latency, availability &amp; control:</strong> On-device execution eliminates network round-trips, guarantees offline operation, and freezes exact model behavior against silent upstream provider updates.</li>
+        </ul>
+        <p>
+          Bridging this divide—running and adapting multi-billion-parameter networks under the tight VRAM and bandwidth ceilings of consumer hardware—has inspired four distinct families of techniques, ordered by how deeply they intervene in the model's weights:
+        </p>
+
+        <div class="hierarchy-flow" aria-label="Four pillars across the compute schism">
+          <div class="tier-box">
+            <span class="tier-box__kicker">8.1 · Input Space</span>
+            <span class="tier-box__name">Prompt Engineering</span>
+            <span class="tier-box__stats">0 weight updates</span>
+            <span class="tier-box__desc">Shifts task specification from parameters into input context, Chain-of-Thought, and RAG.</span>
+          </div>
+          <div class="tier-box">
+            <span class="tier-box__kicker">8.2 · Bit Precision</span>
+            <span class="tier-box__name">Quantization</span>
+            <span class="tier-box__stats">16-bit → 4-bit (3.2× smaller)</span>
+            <span class="tier-box__desc">Compresses sub-blocks of weights to slash VRAM footprint and break the memory-bandwidth wall.</span>
+          </div>
+          <div class="tier-box tier-box--fast">
+            <span class="tier-box__kicker">8.3 · Low-Rank Subspace</span>
+            <span class="tier-box__name">Adapters (LoRA / QLoRA)</span>
+            <span class="tier-box__stats">~1–2% trainable params</span>
+            <span class="tier-box__desc">Freezes <math><mi>W</mi></math> and optimizes tiny <math><mrow><mi>B</mi><mi>A</mi></mrow></math> factors, collapsing Adam optimizer state overhead.</span>
+          </div>
+          <div class="tier-box">
+            <span class="tier-box__kicker">8.4 · Weight Geometry</span>
+            <span class="tier-box__name">Model Merging</span>
+            <span class="tier-box__stats">0 training steps</span>
+            <span class="tier-box__desc">Combines specialist fine-tunes directly via task vectors <math><mrow><msub><mi>τ</mi><mi>t</mi></msub><mo>=</mo><msub><mi>θ</mi><mi>t</mi></msub><mo>−</mo><mi>θ</mi></mrow></math> and layer recombination.</span>
+          </div>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="prompt-engineering">8.1 Prompt Engineering</h2>
+        <p>
+          When computational budget is minimal—or when we can only run forward passes without touching model weights at all—the simplest way to specialize or sharpen a Large Language Model is <strong>prompt engineering</strong>: carefully crafting the prefix of the token sequence <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><msub><mi>t</mi><mn>0</mn></msub></msub><mo>)</mo></mrow></math> to bias the conditional autoregressive distribution <math><mrow><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><msub><mi>X</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>X</mi><mn>1</mn></msub><mo>=</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>)</mo></mrow></math> [Sahoo et al., 2024].
+        </p>
+        <p>
+          Structurally, prompt engineering <strong>moves a portion of the task specification traditionally encoded inside trainable parameters <math><mi>w</mi></math> into the runtime input tensor</strong>. In §7.1 (Figure 7.1), we saw a minimal instance of this phenomenon: formatting a handful of input–output pairs (<code>I: ... O: ...</code>) as a prefix turns a generic next-token predictor into an accurate sentiment or topic classifier via <em>few-shot prediction</em>, with zero gradient descent. Long, carefully structured system and task prompts generalize that exact mechanism to intricate multi-constraint workflows.
+        </p>
+
+        <h3 id="context-and-priors">Steering Pre-Training Priors and the Quadratic Context Ceiling</h3>
+        <p>
+          Why does phrasing a prompt slightly differently swing an LLM's accuracy so dramatically? Recall from §3.7 and §7.1 how base LLMs are trained: they minimize next-token cross-entropy across an immense, minimally curated scrape of the public web—books, encyclopedias, scientific codebases, casual blog posts, and error-ridden forum arguments alike. The model has therefore learned a <em>mixture distribution</em> over wildly varying levels of competence and rigor.
+        </p>
+        <p>
+          A prompt's role is to condition on the high-quality modes—the "good" statistical biases—already latent in that pre-training mixture. This explains empirically effective, seemingly psychological tricks such as explicitly stating in the prompt that <em>the response is written by a skilled professional or distinguished domain expert</em> [Xu et al., 2023]: conditioning on expert framing shifts posterior probability mass away from average casual web text and toward the vocabulary, verification habits, and derivations characteristic of expert documents in the training corpus.
+        </p>
+        <p>
+          How much task knowledge, formatting guidance, and few-shot demonstration we can pack into a prompt is governed directly by the language model's <strong>context size</strong>—the maximum sequence length <math><mi>T</mi></math> of tokens on which it can operate. As established in §4.8, standard self-attention computes an attention score <math><mrow><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub></mrow></math> via a dot product <math><mrow><msub><mi>Q</mi><mi>q</mi></msub><mo>·</mo><msub><mi>K</mi><mi>k</mi></msub></mrow></math> for <em>every</em> query-key pair in the sequence:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mtext>Cost</mtext><mrow><mo>(</mo><mtext>att</mtext><mo>(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo><mo>)</mo></mrow>
+            <mo>=</mo>
+            <mi>𝒪</mi><mrow><mo>(</mo><msup><mi>T</mi><mn>2</mn></msup><mo>·</mo><msup><mi>D</mi><mtext>QK</mtext></msup><mo>)</mo></mrow>
+          </mrow>
+        </math>
+
+        <p>
+          Because computational cost scales <strong>quadratically with context size <math><mi>T</mi></math></strong> (and storing key/value activations across all layers grows linearly with <math><mi>T</mi></math> in GPU memory), expanding context windows from a few thousand tokens to tens or hundreds of thousands hits severe latency and VRAM walls unless mitigated by sparse, windowed, or linearized attention variants (§4.8).
+        </p>
+
+        <h3 id="chain-of-thought">Chain of Thought: Turning Output Tokens into Circuit Depth</h3>
+        <p>
+          One of the most consequential discoveries in prompt engineering is <strong>Chain-of-Thought (CoT)</strong> prompting: instructing or demonstrating to the model that it should <em>generate explicit intermediate reasoning steps before emitting its final answer</em> [Wei et al., 2022; Kojima et al., 2022].
+        </p>
+        <p>
+          Figure 8.1 reproduces Fleuret's experiment on the <strong>Llama-3-8B</strong> base model solving a multi-step arithmetic word problem (<math><mrow><mn>53</mn><mo>−</mo><mn>5</mn><mo>−</mo><mn>7</mn><mo>+</mo><mn>26</mn><mo>=</mo><mn>67</mn></mrow></math> pancakes), given a single solved example about beans. Notice how direct answering fails outright, whereas prompting <code>Let’s proceed step by step:</code> produces the exact answer:
+        </p>
+
+        <figure class="figure-card" id="fig-8-1" aria-label="Figure 8.1 Chain-of-thought comparison on Llama-3-8B">
+          <div class="prompt-card" style="margin-block: 0;">
+            <div class="prompt-card__item">
+              <span class="prompt-card__label">Without Chain-of-Thought · Direct Answer (Incorrect)</span>
+              <p style="margin-block-end: 0.65rem;">
+                Q: Gina has 105 beans, she gives 23 beans to Bob, and prepares a soup with 53 beans. How many beans are left? A: There are 29 beans left.
+              </p>
+              <p style="margin-block-end: 0;">
+                Q: I prepare 53 pancakes, eat 5 of them and give 7 to Gina. I then prepare 26 more. How many pancakes are left? A: <span class="prompt-gen prompt-gen--wrong">27 pancakes are left.</span>
+              </p>
+            </div>
+
+            <div class="prompt-card__item">
+              <span class="prompt-card__label">With Chain-of-Thought · Explicit Intermediate Steps (Correct)</span>
+              <p style="margin-block-end: 0.65rem;">
+                Q: Gina has 105 beans, she gives 23 beans to Bob, and prepares a soup with 53 beans. How many beans are left? A: Let’s proceed step by step: Gina has 105 beans, she gives 23 beans to Bob (82 left), and prepares a soup with 53 beans (29 left). So there are 29 beans left.
+              </p>
+              <p style="margin-block-end: 0;">
+                Q: I prepare 53 pancakes, eat 5 of them and give 7 to Gina. I then prepare 26 more. How many pancakes are left? A: Let’s proceed step by step: <span class="prompt-gen">53 pancakes, eat 5 of them (48 left), give 7 to Gina (41 left), prepare 26 more (67 left). So there are 67 pancakes left.</span>
+              </p>
+            </div>
+          </div>
+          <figcaption>
+            <strong>Figure 8.1:</strong> Chain-of-thought prompting on the <strong>Llama-3-8B</strong> base model (Fleuret p. 151). Normal font shows the input prompt; highlighted bold spans show the tokens generated by the model. Without intermediate steps (top), the single-token leap guesses <code>27</code> instead of <code>67</code>; decomposing the arithmetic into elementary updates (bottom) recovers the exact trajectory <code>53 → 48 → 41 → 67</code>.
+          </figcaption>
+        </figure>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Structural Intuition: Why Emitting Intermediate Tokens Unlocks Reasoning</p>
+          <p>
+            Chain-of-thought is not vague "psychology"—it alters both the <strong>probability factorization</strong> and the <strong>computational circuit depth</strong> of a causal Transformer:
+          </p>
+          <ol>
+            <li><strong>Decomposing hard jumps into well-modeled local transitions:</strong> Asking for the answer immediately forces the network to approximate a high-composition conditional <math><mrow><mi>P</mi><mo>(</mo><mtext>“67”</mtext><mo>∣</mo><mtext>problem</mtext><mo>)</mo></mrow></math> directly. Multi-hop mental arithmetic skips rarely appear verbatim in training text with consistent surface patterns, leaving that direct distribution flat and error-prone. By contrast, elementary single operations (<code>53, eat 5 → 48</code>, then <code>48, give 7 → 41</code>, then <code>41, +26 → 67</code>) correspond to local, low-entropy transitions modeled millions of times during pre-training and predicted almost deterministically.</li>
+            <li><strong>Breaking the fixed-depth bottleneck per token:</strong> A Transformer with <math><mi>L</mi></math> layers (e.g., <math><mrow><mi>L</mi><mo>=</mo><mn>32</mn></mrow></math> in Llama-3-8B) executes a strictly fixed <math><mrow><mi>𝒪</mi><mo>(</mo><mi>L</mi><mo>)</mo></mrow></math> sequential circuit depth before it <em>must</em> emit the next token. Without CoT, a 10-step deduction gets no more serial layer evaluations than answering "2 + 2". Writing intermediate states out as discrete tokens into the context window lets subsequent forward passes attend back over those partial results—turning the token stream into an <strong>external working-memory scratchpad</strong> that scales serial computation proportionally to problem complexity!</li>
+          </ol>
+        </div>
+
+        <h3 id="rag">Retrieval-Augmented Generation (RAG)</h3>
+        <p>
+          Prompt engineering also provides a clean architectural bridge between a frozen language model and an <strong>external, dynamic, or private knowledge base</strong>. Instead of hoping every fact was memorized inside weight matrices during pre-training—impossible for proprietary company documents, breaking news, or rapidly evolving technical manuals—the LLM acts as a natural-language reasoning interface that synthesizes answers over retrieved evidence not encoded in its parameters [Lewis et al., 2020].
+        </p>
+        <p>
+          A standard <strong>Retrieval-Augmented Generation (RAG)</strong> pipeline executes three decoupled stages at query time:
+        </p>
+        <ol>
+          <li><strong>Dense vector indexing &amp; query encoding:</strong> External documents are split into chunks <math><mrow><msub><mi>d</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>d</mi><mi>M</mi></msub></mrow></math> and mapped offline into vectors <math><mrow><mi>g</mi><mo>(</mo><msub><mi>d</mi><mi>m</mi></msub><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> by a neural <strong>embedding model</strong> (trained via contrastive similarity losses analogous to CLIP in §6.6). When the user asks a natural-language question <math><mi>q</mi></math>, the same encoder computes <math><mrow><mi>g</mi><mo>(</mo><mi>q</mi><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math>.</li>
+          <li><strong>Nearest-neighbor retrieval:</strong> The system retrieves the top-<math><mi>k</mi></math> document chunks whose embeddings correlate most strongly with the query embedding (maximizing cosine similarity or dot product <math><mrow><mi>g</mi><mo>(</mo><mi>q</mi><mo>)</mo><mo>·</mo><mi>g</mi><mo>(</mo><msub><mi>d</mi><mi>m</mi></msub><mo>)</mo></mrow></math>).</li>
+          <li><strong>Prompt grounding &amp; synthesis:</strong> A composite prompt is assembled on the fly by concatenating the retrieved passages, explicit instructions on how to combine and cite them, and the user's original question; the generative LLM then conditions on this grounded context to produce its response.</li>
+        </ol>
+
+        <!-- ============================================================ -->
+        <h2 id="quantization">8.2 Quantization</h2>
+        <p>
+          Prompting leaves the model's weight tensors untouched—which doesn't help if the weights themselves do not even fit inside your computer's memory! Training a large model or serving hundreds of concurrent users in a data center takes advantage of massive batch parallelism on high-end GPUs. By contrast, deploying an LLM locally for an individual user almost always means <strong>single-stream inference (<math><mrow><mi>B</mi><mo>=</mo><mn>1</mn></mrow></math>)</strong>: generating one token sequence interactively for one person.
+        </p>
+
+        <h3 id="inference-averaging">The Single-Stream Memory Wall &amp; Why Inference Errors Cancel Out</h3>
+        <p>
+          Recall the hardware roofline lesson from §2.1: at batch size <math><mrow><mi>B</mi><mo>=</mo><mn>1</mn></mrow></math>, every autoregressive decoding step must stream <em>every parameter of the entire model</em> out of main RAM/VRAM into fast on-chip cache just to execute a single multiply-accumulate per weight, before immediately fetching the entire model all over again for the next token! Consequently, <strong>single-stream LLM inference is bounded overwhelmingly by memory capacity and memory bandwidth—not arithmetic compute</strong>.
+        </p>
+        <p>
+          As noted in §2.1, deep learning frameworks normally store parameters, activations, and gradients in 32-bit (<code>FP32</code>) or 16-bit (<code>FP16</code> / <code>BF16</code>) floating-point formats. During <strong>training</strong>, that fine mantissa resolution is indispensable: stochastic gradient descent (§3.3) nudges weights by tiny increments <math><mrow><mo>−</mo><mi>η</mi><mo>∇</mo><mi>ℒ</mi></mrow></math>—often <math><msup><mn>10</mn><mrow><mo>−</mo><mn>4</mn></mrow></msup></math> smaller than <math><mi>w</mi></math> itself—that must accumulate smoothly across millions of mini-batches without rounding down to zero.
+        </p>
+        <p>
+          During <strong>inference</strong>, however, parameters are frozen, and every linear-layer activation is computed as a sum over thousands of input channels (<math><mrow><mi>D</mi><mo>=</mo><mn>4096</mn></mrow></math> to <math><mrow><mn>12288</mn></mrow></math>):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mover><mi>y</mi><mo>˜</mo></mover>
+            <mo>=</mo>
+            <munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>D</mi></munderover>
+            <msub><mover><mi>w</mi><mo>˜</mo></mover><mi>i</mi></msub><msub><mi>x</mi><mi>i</mi></msub>
+            <mo>=</mo>
+            <munder>
+              <munder>
+                <mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>D</mi></munderover><msub><mi>w</mi><mi>i</mi></msub><msub><mi>x</mi><mi>i</mi></msub></mrow>
+                <mo stretchy="true">︸</mo>
+              </munder>
+              <mtext>exact activation</mtext>
+            </munder>
+            <mo>+</mo>
+            <munder>
+              <munder>
+                <mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>D</mi></munderover><msub><mi>ϵ</mi><mi>i</mi></msub><msub><mi>x</mi><mi>i</mi></msub></mrow>
+                <mo stretchy="true">︸</mo>
+              </munder>
+              <mtext>errors cancel out!</mtext>
+            </munder>
+          </mrow>
+        </math>
+
+        <p>
+          When each weight <math><msub><mi>w</mi><mi>i</mi></msub></math> is rounded to a nearest discrete grid value <math><mrow><msub><mover><mi>w</mi><mo>˜</mo></mover><mi>i</mi></msub><mo>=</mo><msub><mi>w</mi><mi>i</mi></msub><mo>+</mo><msub><mi>ϵ</mi><mi>i</mi></msub></mrow></math>, individual rounding residuals <math><msub><mi>ϵ</mi><mi>i</mi></msub></math> fluctuate symmetrically with near-zero mean (<math><mrow><mi>𝔼</mi><mo>[</mo><msub><mi>ϵ</mi><mi>i</mi></msub><mo>]</mo><mo>≈</mo><mn>0</mn></mrow></math>) and small variance <math><msubsup><mi>σ</mi><mi>ϵ</mi><mn>2</mn></msubsup></math>. Across <math><mi>D</mi></math> roughly uncorrelated terms, positive and negative rounding errors cancel one another out: the noise standard deviation grows only as <math><mrow><msqrt><mi>D</mi></msqrt><mspace width="0.15em"></mspace><msub><mi>σ</mi><mi>ϵ</mi></msub></mrow></math>, so the relative perturbation shrinks as hidden width <math><mi>D</mi></math> grows! Because larger models feature wider inner products, <strong>quantizing weights down to 6 or even 4 bits per parameter</strong> preserves remarkable predictive accuracy—while simultaneously shrinking VRAM usage by 3–4× <em>and</em> multiplying memory-bound token generation speed by roughly the same factor.
+        </p>
+
+        <h3 id="ptq-pareto">Post-Training Quantization, Mixed Sensitivity &amp; The Llama Pareto Frontier</h3>
+        <p>
+          This tolerance sparked dedicated open-source inference engines—most famously <strong><code>llama.cpp</code></strong> [Llama.cpp, 2023]—that compress existing checkpoints via <strong>Post-Training Quantization (PTQ)</strong> (requiring zero retraining) and stream them at high speed on consumer GPUs, Apple Silicon unified memory, or standard CPUs.
+        </p>
+        <p>
+          Crucially, <code>llama.cpp</code> does not force every matrix in a Transformer to share the exact same bit-width. Empirical sensitivity analysis reveals that rounding noise hurts certain projections more than others: modern quantization recipes allocate <strong>more bits to the attention value matrices <math><msup><mi>W</mi><mtext>V</mtext></msup></math> and to the feed-forward block (<code>ffw</code>) weight matrices</strong> than to <math><msup><mi>W</mi><mtext>Q</mtext></msup></math> or <math><msup><mi>W</mi><mtext>K</mtext></msup></math>. Why? Query and key projections only influence attention weights after passing through a normalizing <code>softargmax</code> (§4.8), where small logit jitter barely alters peaked attention routing; by contrast, <math><msup><mi>W</mi><mtext>V</mtext></msup></math> and <code>ffw</code> write directly into the residual stream (§4.7, §5.3), so quantization errors there add directly into the hidden state propagated through all remaining layers.
+        </p>
+
+        <figure class="figure-card" id="fig-8-2" aria-label="Figure 8.2 Perplexity vs memory footprint of quantized Llama-7B and Llama-13B models">
+          <svg viewBox="0 0 600 370" role="img" aria-labelledby="fig82-title fig82-desc">
+            <title id="fig82-title">Perplexity vs. Size (Gigabytes) for quantized Llama-7B and Llama-13B</title>
+            <desc id="fig82-desc">Scatter plot on a base-2 logarithmic X-axis from 2 to 32 GB against WikiText perplexity from 5.2 to 6.8. Quantized 4-bit to 8-bit Llama-13B dots around 6 to 10 GB achieve ~5.26 to 5.45 perplexity, dominating the 13 GB FP16 Llama-7B baseline at 5.91 perplexity in both smaller size and lower perplexity.</desc>
+
+            <!-- Plot background -->
+            <rect x="74" y="22" width="494" height="292" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2" rx="4"/>
+
+            <!-- Horizontal grid lines: Perplexity 5.5, 6.0, 6.5 (y range: 5.15 at y=314 to 6.90 at y=22 => 166.86 px per unit) -->
+            <!-- P = 6.5 -> y = 22 + (6.90 - 6.50)*166.86 = 88.7 -->
+            <!-- P = 6.0 -> y = 22 + (6.90 - 6.00)*166.86 = 172.2 -->
+            <!-- P = 5.5 -> y = 22 + (6.90 - 5.50)*166.86 = 255.6 -->
+            <g stroke="var(--border-subtle)" stroke-width="1">
+              <line x1="74" y1="88.7" x2="568" y2="88.7"/>
+              <line x1="74" y1="172.2" x2="568" y2="172.2"/>
+              <line x1="74" y1="255.6" x2="568" y2="255.6"/>
+              <!-- Vertical log2 ticks: log2(x) from 0.60 (x=74) to 5.40 (x=568) => 102.92 px per octave -->
+              <!-- 2 GB (log2=1): x = 74 + 0.4*102.92 = 115.2 -->
+              <!-- 4 GB (log2=2): x = 74 + 1.4*102.92 = 218.1 -->
+              <!-- 8 GB (log2=3): x = 74 + 2.4*102.92 = 321.0 -->
+              <!-- 16 GB (log2=4): x = 74 + 3.4*102.92 = 423.9 -->
+              <!-- 32 GB (log2=5): x = 74 + 4.4*102.92 = 526.8 -->
+              <line x1="115.2" y1="22" x2="115.2" y2="314"/>
+              <line x1="218.1" y1="22" x2="218.1" y2="314"/>
+              <line x1="321.0" y1="22" x2="321.0" y2="314"/>
+              <line x1="423.9" y1="22" x2="423.9" y2="314"/>
+              <line x1="526.8" y1="22" x2="526.8" y2="314"/>
+            </g>
+
+            <!-- Pareto dominance highlight band -->
+            <path d="M 294 172 L 403 172 L 403 296 L 294 296 Z" fill="var(--accent-green-soft)" opacity="0.38"/>
+            <line x1="296" y1="173.8" x2="394" y2="173.8" stroke="var(--text-muted)" stroke-width="1" stroke-dasharray="4 3"/>
+            <text x="348" y="212" text-anchor="middle" fill="var(--accent-green)" font-family="var(--font-sans)" font-size="11" font-weight="700">4-bit 13B beats FP16 7B</text>
+            <text x="348" y="226" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-sans)" font-size="10.5">smaller RAM &amp; lower perplexity!</text>
+
+            <!-- Llama-7B (Blue): quantized dots + FP16 cross -->
+            <!-- Coords mapped via x = 74 + (log2(GB) - 0.6)*102.92, y = 22 + (6.90 - P)*166.86 -->
+            <g fill="var(--accent)">
+              <!-- 2.65 GB, P=6.77 -->
+              <circle cx="156.9" cy="43.7" r="5.2"/>
+              <!-- 2.75 GB, P=6.46 -->
+              <circle cx="162.4" cy="95.4" r="5.2"/>
+              <!-- 3.06 GB, P=6.15 -->
+              <circle cx="178.3" cy="147.1" r="5.2"/>
+              <!-- 3.32 GB, P=6.09 -->
+              <circle cx="190.4" cy="157.2" r="5.2"/>
+              <!-- 3.56 GB, P=6.02 -->
+              <circle cx="200.7" cy="168.8" r="5.2"/>
+              <!-- 3.80 GB, P=5.96 -->
+              <circle cx="210.4" cy="178.8" r="5.2"/>
+              <!-- 4.45 GB, P=5.92 -->
+              <circle cx="234.0" cy="185.5" r="5.2"/>
+              <!-- 5.12 GB, P=5.91 -->
+              <circle cx="254.7" cy="187.2" r="5.2"/>
+            </g>
+            <!-- Blue FP16 Cross: ~13.0 GB (log2=3.70 -> x=393.1), P=5.91 (y=187.2) -->
+            <g stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round">
+              <line x1="385.1" y1="187.2" x2="401.1" y2="187.2"/>
+              <line x1="393.1" y1="179.2" x2="393.1" y2="195.2"/>
+            </g>
+            <text x="393.1" y="171" text-anchor="middle" fill="var(--accent)" font-family="var(--font-sans)" font-size="11" font-weight="700">Llama-7B (FP16)</text>
+
+            <!-- Llama-13B (Red/Warm): quantized dots + FP16 cross -->
+            <g fill="var(--accent-warm)">
+              <!-- 5.12 GB, P=5.85 -->
+              <circle cx="254.7" cy="197.2" r="5.2"/>
+              <!-- 5.26 GB, P=5.60 -->
+              <circle cx="258.7" cy="238.9" r="5.2"/>
+              <!-- 5.90 GB, P=5.45 -->
+              <circle cx="275.8" cy="263.9" r="5.2"/>
+              <!-- 6.40 GB, P=5.41 -->
+              <circle cx="287.9" cy="270.6" r="5.2"/>
+              <!-- 6.82 GB, P=5.34 -->
+              <circle cx="297.3" cy="282.3" r="5.2"/>
+              <!-- 7.35 GB, P=5.30 -->
+              <circle cx="308.3" cy="289.0" r="5.2"/>
+              <!-- 8.50 GB, P=5.265 -->
+              <circle cx="329.8" cy="294.8" r="5.2"/>
+              <!-- 9.95 GB, P=5.255 -->
+              <circle cx="353.2" cy="296.5" r="5.2"/>
+            </g>
+            <!-- Red FP16 Cross: ~25.0 GB (log2=4.644 -> x=490.2), P=5.255 (y=296.5) -->
+            <g stroke="var(--accent-warm)" stroke-width="2.4" stroke-linecap="round">
+              <line x1="482.2" y1="296.5" x2="498.2" y2="296.5"/>
+              <line x1="490.2" y1="288.5" x2="490.2" y2="304.5"/>
+            </g>
+            <text x="490.2" y="281" text-anchor="middle" fill="var(--accent-warm)" font-family="var(--font-sans)" font-size="11" font-weight="700">Llama-13B (FP16)</text>
+
+            <!-- Legend box -->
+            <rect x="404" y="34" width="150" height="58" rx="5" fill="var(--bg-surface)" stroke="var(--border-subtle)"/>
+            <circle cx="419" cy="51" r="4.8" fill="var(--accent)"/>
+            <text x="431" y="55" fill="var(--text-primary)" font-family="var(--font-sans)" font-size="11.5" font-weight="600">Llama-7B quants</text>
+            <circle cx="419" cy="74" r="4.8" fill="var(--accent-warm)"/>
+            <text x="431" y="78" fill="var(--text-primary)" font-family="var(--font-sans)" font-size="11.5" font-weight="600">Llama-13B quants</text>
+
+            <!-- Axis tick labels -->
+            <g fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">
+              <text x="66" y="93" text-anchor="end">6.5</text>
+              <text x="66" y="176" text-anchor="end">6.0</text>
+              <text x="66" y="260" text-anchor="end">5.5</text>
+
+              <text x="115.2" y="333" text-anchor="middle">2</text>
+              <text x="218.1" y="333" text-anchor="middle">4</text>
+              <text x="321.0" y="333" text-anchor="middle">8</text>
+              <text x="423.9" y="333" text-anchor="middle">16</text>
+              <text x="526.8" y="333" text-anchor="middle">32</text>
+            </g>
+
+            <!-- Axis titles -->
+            <text x="321" y="358" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-sans)" font-size="13" font-weight="650">Size (Gigabytes, log₂ scale)</text>
+            <text x="22" y="168" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-sans)" font-size="13" font-weight="650" transform="rotate(-90 22 168)">Perplexity (WikiText · lower is better)</text>
+          </svg>
+          <figcaption>
+            <strong>Figure 8.2:</strong> WikiText perplexity (§3.2) of quantized <strong>Llama-7B</strong> (blue) and <strong>Llama-13B</strong> (red) models [Touvron et al., 2023] versus parameter memory footprint in gigabytes (Fleuret p. 154). Crosses (<code>+</code>) mark the original <code>FP16</code> checkpoints; dots show progressively more aggressive <code>llama.cpp</code> quantizations [Llama.cpp, 2023]. Notice the Pareto lesson: 4-bit quantized Llama-13B (~7–8 GB) achieves dramatically lower perplexity (~5.30) than uncompressed <code>FP16</code> Llama-7B (~13 GB, ~5.91) while using nearly half the RAM!
+          </figcaption>
+        </figure>
+
+        <p>
+          Pause on what Figure 8.2 tells anyone provisioning local hardware: down to roughly 4–5 bits per parameter, the quantized dots trace a nearly flat horizontal plateau—losing almost zero language modeling quality while cutting model size by 3×—before bending sharply upward below ~3 bits. Consequently, if you have 8–12 GB of VRAM, <strong>running a larger model quantized to 4 bits strictly dominates running a smaller model in 16-bit precision</strong> in both accuracy and memory!
+        </p>
+
+        <h3 id="q4-1-format">Exact Byte-Level Anatomy of <code>Q4_1</code> Block Quantization</h3>
+        <p>
+          How does a format like <code>llama.cpp</code>'s <strong><code>Q4_1</code></strong> map continuous floating-point weights onto 4-bit integers without letting a single large outlier ruin an entire matrix? Instead of using one scale factor for millions of entries, <code>Q4_1</code> partitions the weight tensor into independent <strong>contiguous sub-blocks of 32 entries</strong> and applies an affine min-max grid to each sub-block:
+        </p>
+        <ul>
+          <li>For a 32-weight sub-block <math><mrow><mo>(</mo><msub><mi>x</mi><mn>0</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mn>31</mn></msub><mo>)</mo></mrow></math>, store a <strong>scaling factor <math><mi>d</mi></math></strong> and an additive <strong>bias <math><mi>m</mi></math></strong> in the original <code>FP16</code> format (<math><mrow><mi>m</mi><mo>=</mo><munder><mo>min</mo><mi>i</mi></munder><msub><mi>x</mi><mi>i</mi></msub></mrow></math> and <math><mrow><mi>d</mi><mo>=</mo><mfrac><mrow><munder><mo>max</mo><mi>i</mi></munder><msub><mi>x</mi><mi>i</mi></msub><mo>−</mo><munder><mo>min</mo><mi>i</mi></munder><msub><mi>x</mi><mi>i</mi></msub></mrow><mrow><msup><mn>2</mn><mn>4</mn></msup><mo>−</mo><mn>1</mn></mrow></mfrac></mrow></math>).</li>
+          <li>Encode each scalar entry <math><mi>x</mi></math> on <strong>4 bits</strong> as an unsigned integer <math><mrow><mi>q</mi><mo>∈</mo><mo>{</mo><mn>0</mn><mo>,</mo><mo>…</mo><mo>,</mo><msup><mn>2</mn><mn>4</mn></msup><mo>−</mo><mn>1</mn><mo>}</mo><mo>=</mo><mo>{</mo><mn>0</mn><mo>,</mo><mo>…</mo><mo>,</mo><mn>15</mn><mo>}</mo></mrow></math> via <math><mrow><mi>q</mi><mo>=</mo><mtext>round</mtext><mrow><mo>(</mo><mfrac><mrow><mi>x</mi><mo>−</mo><mi>m</mi></mrow><mi>d</mi></mfrac><mo>)</mo></mrow></mrow></math>.</li>
+          <li>Reconstruct the de-quantized weight on the fly inside GPU/CPU registers via:</li>
+        </ul>
+
+        <math display="block">
+          <mrow>
+            <mover><mi>x</mi><mo>˜</mo></mover>
+            <mo>=</mo>
+            <mi>d</mi><mspace width="0.12em"></mspace><mi>q</mi>
+            <mo>+</mo>
+            <mi>m</mi>
+            <mo>,</mo>
+            <mspace width="1.5em"></mspace>
+            <mi>q</mi><mo>∈</mo><mo>{</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mn>15</mn><mo>}</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Counting every single byte of a 32-entry sub-block shows why the effective footprint is slightly above 4 bits per weight:
+        </p>
+
+        <div class="bit-compare" aria-label="Byte layout comparison of an FP16 32-weight block versus a Q4_1 32-weight block">
+          <div class="bit-row">
+            <div class="bit-row__header">
+              <strong>Original <code>FP16</code> Sub-Block (32 weights × 2 bytes = 64 bytes)</strong>
+              <span>16.0 bits / weight</span>
+            </div>
+            <div class="bit-bar">
+              <div class="bit-seg bit-seg--exp" style="flex: 64;">32 × FP16 weights = 64 bytes (512 bits)</div>
+            </div>
+          </div>
+
+          <div class="bit-row">
+            <div class="bit-row__header">
+              <strong>Quantized <code>Q4_1</code> Sub-Block (4 B header + 16 B nibbles = 20 bytes)</strong>
+              <span>5.0 bits / weight effective (3.2× compression!)</span>
+            </div>
+            <div class="bit-bar">
+              <div class="bit-seg bit-seg--sign" style="flex: 2;" title="FP16 scale d (2 bytes)">d (2B)</div>
+              <div class="bit-seg bit-seg--exp" style="flex: 2;" title="FP16 bias m (2 bytes)">m (2B)</div>
+              <div class="bit-seg bit-seg--man" style="flex: 16;" title="32 × 4-bit unsigned integers = 16 bytes">32 × 4-bit q = 16 bytes</div>
+              <div class="bit-seg bit-seg--unused" style="flex: 44;">44 bytes saved (68.75% reduction)</div>
+            </div>
+          </div>
+        </div>
+
+        <p>
+          Specifically, the two <code>FP16</code> scalars <math><mi>d</mi></math> and <math><mi>m</mi></math> occupy <math><mrow><mn>2</mn><mo>+</mo><mn>2</mn><mo>=</mo><mn>4</mn><mtext> bytes</mtext></mrow></math> (<math><mrow><mn>32</mn><mtext> bits</mtext></mrow></math> spread over <math><mrow><mn>32</mn><mtext> weights</mtext></mrow></math> = exactly <math><mrow><mn>1</mn><mtext> bit/weight</mtext></mrow></math> of metadata overhead), while the <math><mrow><mn>32</mn><mo>·</mo><mn>4</mn><mtext> bits</mtext></mrow></math> of quantized indices pack two-per-byte into <math><mrow><mn>16</mn><mtext> bytes</mtext></mrow></math>, for a total of <strong>20 bytes instead of 64 bytes</strong> (<math><mrow><mn>5.0</mn><mtext> bits/weight</mtext></mrow></math>). Inspect how this grid behaves—and verify dot-product error cancellation firsthand—in the interactive block quantizer below.
+        </p>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 1: Q4_1 32-WEIGHT BLOCK QUANTIZER -->
+        <section class="sandbox" id="q41-lab" aria-label="Interactive Q4_1 32-Weight Sub-Block Quantizer">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Inside a 32-Weight <code>Q4_1</code> Block (<math><mrow><mover><mi>x</mi><mo>˜</mo></mover><mo>=</mo><mi>d</mi><mi>q</mi><mo>+</mo><mi>m</mi></mrow></math>)</h3>
+            <span class="sandbox__hint">Hover or drag across the 32 weights to inspect exact 4-bit packing &amp; dot-product cancellation</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Quantization bit-width selector">
+            <button type="button" class="preset-btn" data-qbits="8" aria-pressed="false">8-Bit Block (256 levels · 36 B)</button>
+            <button type="button" class="preset-btn" data-qbits="4" aria-pressed="true">4-Bit Q4_1 (16 levels · 20 B)</button>
+            <button type="button" class="preset-btn" data-qbits="2" aria-pressed="false">2-Bit Extreme (4 levels · 12 B)</button>
+            <button type="button" class="preset-btn" id="btn-resample-act" style="margin-inline-start: auto;">↻ New Input Vector x</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="q41-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__legend">
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--text-muted);"></span>Original FP16 weight <math><msub><mi>w</mi><mi>i</mi></msub></math></span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent);"></span>De-quantized <math><mrow><msub><mover><mi>w</mi><mo>˜</mo></mover><mi>i</mi></msub><mo>=</mo><mi>d</mi><msub><mi>q</mi><mi>i</mi></msub><mo>+</mo><mi>m</mi></mrow></math></span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-warm);"></span>Rounding residual <math><mrow><msub><mover><mi>w</mi><mo>˜</mo></mover><mi>i</mi></msub><mo>−</mo><msub><mi>w</mi><mi>i</mi></msub></mrow></math></span>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Block Storage (vs. 64 B FP16)</span>
+              <span class="metric-box__value" id="q41-bytes">20 B (5.0 bits/w)</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">FP16 Header (<math><mrow><mi>d</mi><mo>,</mo><mspace width="0.15em"></mspace><mi>m</mi></mrow></math>)</span>
+              <span class="metric-box__value" id="q41-dm">d=0.000, m=0.000</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">32-Dim Dot Product <math><mrow><mo>∑</mo><mover><mi>w</mi><mo>˜</mo></mover><mi>x</mi></mrow></math></span>
+              <span class="metric-box__value" id="q41-dot32">0.000 vs 0.000</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">4096-Dim Row Error (128 blocks)</span>
+              <span class="metric-box__value" id="q41-dot4096">0.00% rel. err</span>
+            </div>
+          </div>
+
+          <div id="q41-formula" class="formula-readout"></div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Selected weight index (<math><mrow><mi>i</mi><mo>∈</mo><mo>{</mo><mn>0</mn><mo>,</mo><mo>…</mo><mo>,</mo><mn>31</mn><mo>}</mo></mrow></math>)</span>
+                <span class="control-group__val" id="val-widx">i = 9</span>
+              </span>
+              <input type="range" id="ctrl-widx" min="0" max="31" step="1" value="9">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Inject outlier spike at <math><msub><mi>w</mi><mn>22</mn></msub></math> (stretches grid <math><mi>d</mi></math>)</span>
+                <span class="control-group__val" id="val-outlier">1.0× (no outlier)</span>
+              </span>
+              <input type="range" id="ctrl-outlier" min="1" max="4.5" step="0.25" value="1">
+            </label>
+          </div>
+        </section>
+
+        <h3 id="qat">Quantization-Aware Training (QAT) &amp; 1.58-Bit Ternary LLMs</h3>
+        <p>
+          Why does Post-Training Quantization break down below ~3 bits (the steep left wall in Figure 8.2)? Because the network's weights were optimized assuming smooth floating-point arithmetic and never learned to compensate for ultra-coarse rounding steps.
+        </p>
+        <p>
+          <strong>Quantization-Aware Training (QAT)</strong> overcomes this ceiling by <em>simulating quantization inside the training loop itself</em> [Ma et al., 2024]:
+        </p>
+        <ol>
+          <li><strong>Quantized forward pass:</strong> Master weights <math><mi>w</mi></math> are stored in high precision (<code>FP16</code> or <code>FP32</code>), quantized on the fly via <math><mrow><mover><mi>w</mi><mo>˜</mo></mover><mo>=</mo><mi>Q</mi><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math> to evaluate activations and the loss <math><mrow><mi>ℒ</mi><mo>(</mo><mi>Q</mi><mo>(</mo><mi>w</mi><mo>)</mo><mo>)</mo></mrow></math>, exposing the network directly to discretization noise.</li>
+          <li><strong>Straight-Through backward pass:</strong> Because the rounding step function <math><mrow><mi>Q</mi><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math> has zero derivative almost everywhere, exact differentiation would kill all gradients. Instead, QAT propagates high-precision gradients during the backward pass <em>as if the quantizer were the identity mapping</em> (<math><mrow><mfrac><mrow><mo>∂</mo><mi>Q</mi><mo>(</mo><mi>w</mi><mo>)</mo></mrow><mrow><mo>∂</mo><mi>w</mi></mrow></mfrac><mo>≈</mo><mn>1</mn></mrow></math>, known as the <strong>Straight-Through Estimator</strong>), accumulating tiny updates cleanly into the high-precision master weights <math><mi>w</mi></math>!</li>
+        </ol>
+        <p>
+          Pushed to its logical extreme, <strong>Ma et al. [2024]</strong> demonstrated that training LLMs from scratch with QAT allows constraining every weight to the ternary set <math><mrow><mo>{</mo><mo>−</mo><mn>1</mn><mo>,</mo><mn>0</mn><mo>,</mo><mo>+</mo><mn>1</mn><mo>}</mo></mrow></math>—just <math><mrow><msub><mo>log</mo><mn>2</mn></msub><mn>3</mn><mo>≈</mo><mn>1.58</mn><mtext> bits</mtext></mrow></math> per parameter—matching <code>FP16</code> Transformer perplexity at multi-billion scale while replacing floating-point matrix multiplications during inference with pure integer additions and subtractions.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="adapters">8.3 Adapters (LoRA &amp; QLoRA)</h2>
+        <p>
+          Suppose prompting and RAG are not enough—you need to genuinely <strong>fine-tune</strong> (§3.6) a pre-trained model to adopt a domain-specific output structure, medical coding ontology, or visual artistic style. Naive full fine-tuning updates 100% of the model's parameters, demanding multi-GPU clusters even when a 7B model easily runs inference on a single card.
+        </p>
+        <p>
+          Yet fine-tuning makes only <em>minor adjustments</em> to an already rich representation! Early parameter-efficient methods froze all original weights and inserted small trainable bottleneck modules—called <strong>adapters</strong>—between existing Transformer blocks [Houlsby et al., 2019]. Today, the overwhelmingly dominant adapter architecture is <strong>Low-Rank Adaptation (LoRA)</strong> [Hu et al., 2021], which adds parallel low-rank updates directly alongside existing weight matrices.
+        </p>
+
+        <h3 id="lora-math">Low-Rank Adaptation Math &amp; Why Asymmetric Initialization Is Essential</h3>
+        <p>
+          Consider any standard linear projection in the network of the form <math><mrow><mi>Y</mi><mo>=</mo><mi>X</mi><msup><mi>W</mi><mo>⊤</mo></msup></mrow></math>, where <math><mrow><mi>X</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>N</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math> holds the activations for a batch of <math><mi>N</mi></math> samples (or sequence tokens) and <math><mrow><mi>W</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>C</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math> is the pre-trained weight matrix. LoRA <strong>freezes <math><mi>W</mi></math></strong> (removing it from the optimizer's trainable parameters) and replaces the operation with:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>Y</mi>
+            <mo>=</mo>
+            <mi>X</mi><msup><mrow><mo>(</mo><mi>W</mi><mo>+</mo><mi>B</mi><mi>A</mi><mo>)</mo></mrow><mo>⊤</mo></msup>
+            <mo>=</mo>
+            <mi>X</mi><msup><mi>W</mi><mo>⊤</mo></msup>
+            <mo>+</mo>
+            <mrow><mo>(</mo><mi>X</mi><msup><mi>A</mi><mo>⊤</mo></msup><mo>)</mo></mrow><msup><mi>B</mi><mo>⊤</mo></msup>
+          </mrow>
+        </math>
+
+        <p>
+          where <math><mrow><mi>A</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>R</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math> and <math><mrow><mi>B</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>C</mi><mo>×</mo><mi>R</mi></mrow></msup></mrow></math> are two small trainable matrices with inner rank <math><mrow><mi>R</mi><mo>≪</mo><mo>min</mo><mo>(</mo><mi>C</mi><mo>,</mo><mi>D</mi><mo>)</mo></mrow></math>. Geometrically, <math><mi>A</mi></math> projects the <math><mi>D</mi></math>-dimensional activation down into a compact <math><mi>R</mi></math>-dimensional task bottleneck (typically <math><mrow><mi>R</mi><mo>∈</mo><mo>{</mo><mn>8</mn><mo>,</mo><mn>16</mn><mo>,</mo><mn>32</mn><mo>}</mo></mrow></math> against <math><mrow><mi>D</mi><mo>=</mo><mn>4096</mn></mrow></math>), and <math><mi>B</mi></math> lifts that correction back into <math><msup><mi>ℝ</mi><mi>C</mi></msup></math>. For <math><mrow><mi>C</mi><mo>=</mo><mi>D</mi><mo>=</mo><mn>4096</mn></mrow></math> and <math><mrow><mi>R</mi><mo>=</mo><mn>16</mn></mrow></math>, a single dense matrix contains <math><mrow><mn>16.78</mn><mtext>M</mtext></mrow></math> weights whereas <math><mrow><mo>(</mo><mi>A</mi><mo>,</mo><mi>B</mi><mo>)</mo></mrow></math> contain only <math><mrow><mi>R</mi><mo>(</mo><mi>C</mi><mo>+</mo><mi>D</mi><mo>)</mo><mo>=</mo><mn>131</mn><mtext>K</mtext></mrow></math> weights—reducing trainable parameters across the full model to <strong>just a few percent (or well under 1%)</strong> of the original network!
+        </p>
+
+        <div class="callout callout--sharpen">
+          <p class="callout__title">Gradient Proof: Why LoRA Sets <math><mrow><mi>A</mi><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>)</mo></mrow></math> and <math><mrow><mi>B</mi><mo>=</mo><mn>0</mn></mrow></math> at Initialization</p>
+          <p>
+            LoRA initializes <math><mi>A</mi></math> with random Gaussian entries and sets <math><mi>B</mi></math> identically to zero. Why this exact asymmetry instead of initializing both to random noise or both to zero? Let <math><mrow><mi>G</mi><mo>=</mo><msub><mo>∇</mo><mi>Y</mi></msub><mi>ℒ</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>N</mi><mo>×</mo><mi>C</mi></mrow></msup></mrow></math> denote the upstream loss gradient arriving at the layer output. Applying the chain rule to <math><mrow><mi>Y</mi><mo>=</mo><mi>X</mi><msup><mi>W</mi><mo>⊤</mo></msup><mo>+</mo><mi>X</mi><msup><mi>A</mi><mo>⊤</mo></msup><msup><mi>B</mi><mo>⊤</mo></msup></mrow></math> gives:
+          </p>
+          <math display="block">
+            <mrow>
+              <msub><mo>∇</mo><mi>B</mi></msub><mi>ℒ</mi>
+              <mo>=</mo>
+              <msup><mi>G</mi><mo>⊤</mo></msup><mi>X</mi><msup><mi>A</mi><mo>⊤</mo></msup>
+              <mo>,</mo>
+              <mspace width="2em"></mspace>
+              <msub><mo>∇</mo><mi>A</mi></msub><mi>ℒ</mi>
+              <mo>=</mo>
+              <msup><mi>B</mi><mo>⊤</mo></msup><msup><mi>G</mi><mo>⊤</mo></msup><mi>X</mi>
+            </mrow>
+          </math>
+          <ul>
+            <li><strong>If both <math><mi>A</mi></math> and <math><mi>B</mi></math> were random non-zero:</strong> <math><mrow><mi>B</mi><mi>A</mi><mo>≠</mo><mn>0</mn></mrow></math> at step 0 would inject untrained Gaussian noise into every adapted layer, immediately corrupting the base model's delicate pre-trained activations.</li>
+            <li><strong>If both <math><mrow><mi>A</mi><mo>=</mo><mn>0</mn></mrow></math> and <math><mrow><mi>B</mi><mo>=</mo><mn>0</mn></mrow></math>:</strong> <math><mrow><msub><mo>∇</mo><mi>B</mi></msub><mi>ℒ</mi><mo>=</mo><mn>0</mn></mrow></math> <em>and</em> <math><mrow><msub><mo>∇</mo><mi>A</mi></msub><mi>ℒ</mi><mo>=</mo><mn>0</mn></mrow></math>! Optimization would sit paralyzed at a dead saddle point forever.</li>
+            <li><strong>With <math><mrow><mi>A</mi><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>)</mo></mrow></math> and <math><mrow><mi>B</mi><mo>=</mo><mn>0</mn></mrow></math>:</strong> At step 0, <math><mrow><mi>B</mi><mi>A</mi><mo>=</mo><mn>0</mn></mrow></math>, guaranteeing <strong>exact functional identity</strong> with the pre-trained model on the first forward pass. Yet during the very first backward pass, <math><mrow><mi>A</mi><mo>≠</mo><mn>0</mn></mrow></math> projects <math><mi>X</mi></math> onto <math><mi>R</mi></math> distinct random directions so <math><mrow><msub><mo>∇</mo><mi>B</mi></msub><mi>ℒ</mi><mo>=</mo><msup><mi>G</mi><mo>⊤</mo></msup><mo>(</mo><mi>X</mi><msup><mi>A</mi><mo>⊤</mo></msup><mo>)</mo><mo>≠</mo><mn>0</mn></mrow></math>! Step 1 updates <math><mi>B</mi></math> away from zero with broken symmetry, and from step 2 onward both <math><mi>A</mi></math> and <math><mi>B</mi></math> co-adapt smoothly.</li>
+          </ul>
+        </div>
+
+        <p>
+          Where are LoRA adapters attached inside large architectures? In <strong>Transformers</strong>, the standard procedure adapts only the weight matrices inside the <strong>attention blocks</strong> (such as <math><mrow><msup><mi>W</mi><mtext>Q</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>K</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>V</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>O</mtext></msup></mrow></math>) while keeping the wide MLPs of the feed-forward (<code>ffw</code>) blocks unchanged. Remarkably, the exact same recipe specializes <strong>denoising diffusion models</strong> (§7.2) to new artistic styles or subjects simply by placing LoRA adapters on the attention blocks responsible for text-based conditioning.
+        </p>
+
+        <h3 id="qlora">Slashing Adam Memory, Zero-Cost Folding &amp; QLoRA</h3>
+        <p>
+          Freezing 98–99% of parameters delivers four decisive systems wins that reshape how fine-tuned models are trained and served:
+        </p>
+        <ol>
+          <li><strong>Eliminating the Adam optimizer memory explosion:</strong> Why does full fine-tuning of a 7B model fail on a 24 GB or even 48 GB GPU when its <code>FP16</code> weights occupy only 14 GB? Because adaptive optimizers like <strong>Adam</strong> (§3.3, [Kingma and Ba, 2014]) maintain <strong>two running moment estimates</strong> (mean <math><msub><mi>m</mi><mi>t</mi></msub></math> and variance <math><msub><mi>v</mi><mi>t</mi></msub></math>) in <code>FP32</code> <em>for every trainable parameter</em>, alongside gradients and master weights—totalling 12 to 16 bytes per trainable parameter (~84–112 GB for 7B!). With LoRA, Adam tracks moments <em>only</em> for the tiny <math><mrow><mo>(</mo><mi>A</mi><mo>,</mo><mi>B</mi><mo>)</mo></mrow></math> matrices, shrinking optimizer memory from ~80+ GB down to a few hundred megabytes!</li>
+          <li><strong>Faster backward pass:</strong> Recall from §3.4 that backpropagating through a dense layer normally requires <em>two</em> matrix products—one by the input Jacobian to propagate <math><mrow><msub><mo>∇</mo><mi>X</mi></msub><mi>ℒ</mi></mrow></math> upstream, and a second to accumulate the weight gradient <math><mrow><msub><mo>∇</mo><mi>W</mi></msub><mi>ℒ</mi></mrow></math>. Freezing <math><mi>W</mi></math> skips computing <math><mrow><msub><mo>∇</mo><mi>W</mi></msub><mi>ℒ</mi></mrow></math> across every frozen matrix in the network.</li>
+          <li><strong>Multi-tenant modular storage:</strong> Commercial services hosting hundreds of custom fine-tuned variants store the multi-gigabyte base checkpoint <math><mi>W</mi></math> <strong>once</strong>, keeping each tenant's <math><mrow><mo>(</mo><mi>A</mi><mo>,</mo><mi>B</mi><mo>)</mo></mrow></math> pair as a lightweight 20–100 MB plug-in file.</li>
+          <li><strong>Zero inference overhead via weight folding:</strong> Unlike sequential bottleneck adapters [Houlsby et al., 2019] that permanently deepen the inference graph, LoRA's update is purely additive! Before deployment, we simply fold the adapter directly into the base matrix offline:
+            <math display="block">
+              <mrow>
+                <msub><mi>W</mi><mtext>merged</mtext></msub>
+                <mo>←</mo>
+                <mi>W</mi><mo>+</mo><mi>B</mi><mi>A</mi>
+              </mrow>
+            </math>
+            yielding an inference graph, parameter count, and latency <strong>strictly identical to the original base model</strong>!</li>
+        </ol>
+        <p>
+          Finally, <strong>QLoRA</strong> [Dettmers et al., 2023] fuses §8.2 and §8.3 to push local fine-tuning even further. Remember the precision dilemma: 4-bit quantized weights preserve forward-pass accuracy, yet gradient descent requires high precision in trained parameters and gradients so tiny updates can accumulate. QLoRA resolves both constraints simultaneously by storing the frozen base matrices <math><mover><mi>W</mi><mo>˜</mo></mover></math> in <strong>4-bit quantized format</strong> (de-quantizing blocks on the fly during matrix products) while keeping the tiny trainable LoRA matrices <math><mrow><mo>(</mo><mi>B</mi><mo>,</mo><mi>A</mi><mo>)</mo></mrow></math> and their Adam states in <strong>unquantized 16-bit / 32-bit precision</strong>. Explore the exact gigabyte impact across 7B, 13B, and 70B scales below:
+        </p>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 2: LOCAL LLM VRAM PLANNER -->
+        <section class="sandbox" id="vram-lab" aria-label="Interactive Local LLM Deployment and Fine-Tuning VRAM Planner">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Local Deployment &amp; Fine-Tuning VRAM Planner</h3>
+            <span class="sandbox__hint">Exact GB breakdown vs. consumer hardware ceilings (16 GB · 24 GB · 64 GB)</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Model parameter scale selector">
+            <button type="button" class="preset-btn" data-scale="7" aria-pressed="false">7B Model (32 layers · D=4096)</button>
+            <button type="button" class="preset-btn" data-scale="13" aria-pressed="true">13B Model (40 layers · D=5120)</button>
+            <button type="button" class="preset-btn" data-scale="70" aria-pressed="false">70B Model (80 layers · D=8192)</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="vram-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__legend">
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent);"></span>Base &amp; Adapter Weights</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-amber);"></span>Gradients (16-bit)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-warm);"></span>Adam States (<math><mrow><msub><mi>m</mi><mi>t</mi></msub><mo>,</mo><msub><mi>v</mi><mi>t</mi></msub></mrow></math> + FP32 master)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-green);"></span>KV Cache / Activations</span>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Trainable LoRA Params</span>
+              <span class="metric-box__value" id="vram-lora-params">0M (0.00%)</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Standalone <code>AB</code> File Size</span>
+              <span class="metric-box__value" id="vram-ab-mb">0 MB</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">QLoRA Peak VRAM</span>
+              <span class="metric-box__value" id="vram-qlora-gb">0.0 GB</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Minimum Target Hardware (QLoRA)</span>
+              <span class="metric-box__value" id="vram-hw-fit">24 GB GPU</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>LoRA Adapter Rank (<math><mrow><mi>R</mi><mo>≪</mo><mi>D</mi></mrow></math>)</span>
+                <span class="control-group__val" id="val-rank">R = 16</span>
+              </span>
+              <input type="range" id="ctrl-rank" min="0" max="4" step="1" value="2">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Active Context / Sequence Length (<math><mi>T</mi></math> tokens)</span>
+                <span class="control-group__val" id="val-ctx">2048 tokens</span>
+              </span>
+              <input type="range" id="ctrl-ctx" min="512" max="8192" step="512" value="2048">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="model-merging">8.4 Model Merging</h2>
+        <p>
+          Prompting (§8.1) steers a single model at runtime; LoRA (§8.3) trains a new specialist on a single GPU. A striking fourth alternative—<strong>model merging</strong>—combines multiple existing specialist models with diverse capabilities directly into a single unified network, <strong>with zero additional gradient training</strong>.
+        </p>
+
+        <h3 id="task-arithmetic">Task Arithmetic &amp; Shared Pre-Trained Loss Basins</h3>
+        <p>
+          At first glance, averaging or adding the parameters of nonlinear neural networks sounds absurd: if two models were trained independently from different random initializations, hidden neuron #42 in Model 1 and hidden neuron #42 in Model 2 would encode completely unrelated features (by permutation symmetry of hidden channels), and averaging their weight matrices would produce catastrophic gibberish.
+        </p>
+        <p>
+          Model merging works because it operates exclusively on <strong>homologous fine-tuned descendants of the same pre-trained base model</strong>. When multiple teams start from an identical foundation checkpoint <math><mi>θ</mi></math> and fine-tune with modest learning rates on different downstream tasks, all resulting parameter vectors <math><msub><mi>θ</mi><mi>t</mi></msub></math> remain anchored in a <strong>shared, linearly mode-connected loss basin</strong> around <math><mi>θ</mi></math>, preserving a common coordinate basis across internal feature channels!
+        </p>
+        <p>
+          <strong>Ilharco et al. [2022]</strong> demonstrated this geometric regularity by fine-tuning a pre-trained <strong>CLIP</strong> model (§6.6) across several distinct image classification datasets and showing that the parameter space supports clean <strong>Task Arithmetic</strong>. Formally, let <math><mi>θ</mi></math> denote the parameter vector of the pre-trained base model, and for each task <math><mrow><mi>t</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>T</mi><mo>}</mo></mrow></math>, let <math><msub><mi>θ</mi><mi>t</mi></msub></math> denote the parameters after fine-tuning on task <math><mi>t</mi></math>. Define the corresponding residual—or <strong>task vector</strong>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>τ</mi><mi>t</mi></msub>
+            <mo>=</mo>
+            <msub><mi>θ</mi><mi>t</mi></msub><mo>−</mo><mi>θ</mi>
+          </mrow>
+        </math>
+
+        <p>
+          Vector addition and subtraction on these residuals translate directly into behavioral edits on the network:
+        </p>
+        <div class="model-grid">
+          <div class="model-card">
+            <span class="model-card__tag">Multi-Task Addition</span>
+            <h3><math><mrow><mi>θ</mi><mo>+</mo><msub><mi>τ</mi><mn>1</mn></msub><mo>+</mo><mo>⋯</mo><mo>+</mo><msub><mi>τ</mi><mi>T</mi></msub></mrow></math></h3>
+            <p style="margin-block-end: 0;">
+              Summing task residuals (often scaled by a tuned step <math><mi>λ</mi></math>) produces a single merged model exhibiting strong <strong>multi-task capabilities</strong> across all <math><mi>T</mi></math> domains simultaneously—without ever training jointly on their combined datasets! (Notice too that a LoRA adapter <math><mrow><mi>B</mi><mi>A</mi></mrow></math> is literally a low-rank task vector <math><msub><mi>τ</mi><mi>t</mi></msub></math>.)
+            </p>
+          </div>
+          <div class="model-card">
+            <span class="model-card__tag">Task Negation / Forgetting</span>
+            <h3><math><mrow><mi>θ</mi><mo>−</mo><msub><mi>τ</mi><mi>t</mi></msub></mrow></math></h3>
+            <p style="margin-block-end: 0;">
+              Subtracting a task vector selectively <strong>degrades or erases performance on task <math><mi>t</mi></math></strong> while leaving orthogonal skills largely intact. Fine-tuning briefly <em>toward</em> toxic text or memorized private data to isolate <math><msub><mi>τ</mi><mtext>bad</mtext></msub></math>, then subtracting it from <math><mi>θ</mi></math>, provides a training-free mechanism for machine unlearning.
+            </p>
+          </div>
+        </div>
+
+        <h3 id="interference-evolution">Resolving Residual Interference &amp; Evolutionary Layer Recombination</h3>
+        <p>
+          When the number of merged tasks <math><mi>T</mi></math> grows, naive summation <math><mrow><mi>θ</mi><mo>+</mo><msub><mo>∑</mo><mi>t</mi></msub><msub><mi>τ</mi><mi>t</mi></msub></mrow></math> begins to suffer from destructive <strong>parameter interference</strong>: millions of noisy, low-magnitude parameter shifts accumulate variance, and different tasks occasionally push the exact same weight coordinate in opposite signs (<math><mrow><msub><mi>τ</mi><mn>1</mn></msub><mo>[</mo><mi>i</mi><mo>]</mo><mo>&gt;</mo><mn>0</mn></mrow></math> vs. <math><mrow><msub><mi>τ</mi><mn>2</mn></msub><mo>[</mo><mi>i</mi><mo>]</mo><mo>&lt;</mo><mn>0</mn></mrow></math>). Dedicated sparsification and sign-consensus algorithms mitigate this collision dramatically:
+        </p>
+        <ul>
+          <li><strong>TIES-Merging</strong> [Yadav et al., 2023] (<em>Trim, Elect Sign, and Merge</em>) trims small-magnitude entries in each <math><msub><mi>τ</mi><mi>t</mi></msub></math> back to zero, elects a dominant consensus sign (<math><mrow><mo>±</mo><mn>1</mn></mrow></math>) per coordinate across tasks, and averages only the entries agreeing with that consensus sign.</li>
+          <li><strong>DARE</strong> [Yu et al., 2023] (<em>Drop And REscale</em>) exploits extreme over-parameterization in fine-tuning deltas: randomly setting 90–99% of entries in each <math><msub><mi>τ</mi><mi>t</mi></msub></math> to zero and rescaling survivors by <math><mfrac><mn>1</mn><mrow><mn>1</mn><mo>−</mo><mi>p</mi></mrow></mfrac></math> (mirroring inverted dropout in §4.5!) leaves single-task behavior virtually unchanged while drastically reducing coordinate collisions across homologous models.</li>
+        </ul>
+        <p>
+          Finally, merging need not stay confined to coordinate-wise arithmetic in parameter space. Because residual blocks in a Transformer refine representations incrementally inside a shared <math><mi>D</mi></math>-dimensional stream (§4.7, §5.3), one can also <strong>recombine entire layers</strong> sequentially across specialist checkpoints (routing activations through selected blocks of Model A, then Model B, then Model C). Because wiring choices explode combinatorially across dozens of layers, <strong>Akiba et al. [2024]</strong> unify <em>both</em> parameter-space merging and layer-space recombination under gradient-free <strong>stochastic evolutionary optimization</strong>. Applied to three fine-tuned specialist versions of <strong>Mistral-7B</strong> [Jiang et al., 2023] (spanning Japanese language, mathematics, and general instruction following), evolving parameter and layer merges jointly outperforms either merging strategy alone—synthesizing cross-lingual mathematical reasoning without a single backpropagation step.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="checkpoints">Quick Intuition Checkpoints</h2>
+
+        <details class="qa-card">
+          <summary>1. Why does Chain-of-Thought prompting allow a fixed-depth Transformer to solve multi-step arithmetic it fails to answer directly—and what computational price do you pay?</summary>
+          <p>
+            A causal Transformer with <math><mi>L</mi></math> layers applies only <math><mrow><mi>𝒪</mi><mo>(</mo><mi>L</mi><mo>)</mo></mrow></math> sequential transformations per generated token. Answering directly forces all arithmetic composition into a single high-entropy forward pass. Emitting intermediate steps (<code>53 → 48 → 41 → 67</code>) writes partial states into the context window as external working memory, expanding effective circuit depth proportionally to the number of reasoning tokens while decomposing a hard global leap into well-modeled, near-deterministic local transitions. The price is sequential token latency (<math><mi>K</mi></math> memory-bound forward passes) and growing context consumption under <math><mrow><mi>𝒪</mi><mo>(</mo><msup><mi>T</mi><mn>2</mn></msup><mo>)</mo></mrow></math> attention.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>2. In <code>Q4_1</code> quantization, weights use 4-bit integers <math><mrow><mi>q</mi><mo>∈</mo><mo>{</mo><mn>0</mn><mo>,</mo><mo>…</mo><mo>,</mo><mn>15</mn><mo>}</mo></mrow></math>, yet each 32-weight block takes 20 bytes instead of 16 bytes—and 4-bit Llama-13B beats FP16 Llama-7B. Explain both!</summary>
+          <p>
+            Each 32-weight sub-block stores 16 bytes of packed 4-bit indices (<math><mrow><mn>32</mn><mo>×</mo><mn>4</mn><mtext> bits</mtext></mrow></math>) <em>plus</em> two <code>FP16</code> scalars—scale <math><mi>d</mi></math> (2 bytes) and bias <math><mi>m</mi></math> (2 bytes)—adding 4 bytes of header per 32 weights (<math><mrow><mn>1</mn><mtext> extra bit/weight</mtext></mrow></math>, so <math><mrow><mn>20</mn><mtext> bytes</mtext><mo>=</mo><mn>5.0</mn><mtext> bits/weight</mtext></mrow></math>, down from 64 bytes in <code>FP16</code>). Because zero-mean rounding errors average out across wide inner products (<math><mrow><mi>D</mi><mo>=</mo><mn>5120</mn></mrow></math>), 4-bit Llama-13B loses almost no perplexity (~5.30 vs. 5.26 in <code>FP16</code>), easily beating uncompressed <code>FP16</code> Llama-7B (~5.91 perplexity at ~13 GB) in ~7.3 GB—nearly half the memory!
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>3. In LoRA (<math><mrow><mi>W</mi><mo>+</mo><mi>B</mi><mi>A</mi></mrow></math>), why not initialize both <math><mrow><mi>A</mi><mo>=</mo><mn>0</mn></mrow></math> and <math><mrow><mi>B</mi><mo>=</mo><mn>0</mn></mrow></math> if the goal is <math><mrow><mi>B</mi><mi>A</mi><mo>=</mo><mn>0</mn></mrow></math> at step 0?</summary>
+          <p>
+            Because <math><mrow><msub><mo>∇</mo><mi>B</mi></msub><mi>ℒ</mi><mo>=</mo><msup><mi>G</mi><mo>⊤</mo></msup><mi>X</mi><msup><mi>A</mi><mo>⊤</mo></msup></mrow></math> and <math><mrow><msub><mo>∇</mo><mi>A</mi></msub><mi>ℒ</mi><mo>=</mo><msup><mi>B</mi><mo>⊤</mo></msup><msup><mi>G</mi><mo>⊤</mo></msup><mi>X</mi></mrow></math>. Setting both <math><mrow><mi>A</mi><mo>=</mo><mn>0</mn></mrow></math> and <math><mrow><mi>B</mi><mo>=</mo><mn>0</mn></mrow></math> makes <em>both</em> gradients identically zero at step 0, trapping optimization at a saddle point forever! Initializing <math><mrow><mi>A</mi><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><msup><mi>σ</mi><mn>2</mn></msup><mo>)</mo></mrow></math> and <math><mrow><mi>B</mi><mo>=</mo><mn>0</mn></mrow></math> still ensures <math><mrow><mi>B</mi><mi>A</mi><mo>=</mo><mn>0</mn></mrow></math> (exact base-model outputs at step 0), while <math><mrow><mi>A</mi><mo>≠</mo><mn>0</mn></mrow></math> guarantees <math><mrow><msub><mo>∇</mo><mi>B</mi></msub><mi>ℒ</mi><mo>≠</mo><mn>0</mn></mrow></math> so <math><mi>B</mi></math> updates with broken symmetry on step 1.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>4. Why does Task Arithmetic (<math><mrow><mi>θ</mi><mo>+</mo><msub><mi>τ</mi><mn>1</mn></msub><mo>+</mo><msub><mi>τ</mi><mn>2</mn></msub></mrow></math>) succeed when <math><msub><mi>θ</mi><mn>1</mn></msub></math> and <math><msub><mi>θ</mi><mn>2</mn></msub></math> are fine-tuned from the same base checkpoint <math><mi>θ</mi></math>, yet fail completely if they were pre-trained from scratch with different random seeds?</summary>
+          <p>
+            Deep networks exhibit permutation and rotational symmetries across hidden channels: two models trained from independent random seeds assign completely unrelated semantic roles to the same neuron index, landing in disconnected loss basins where linear interpolation crosses high-loss barriers. Fine-tuning from a shared foundation checkpoint <math><mi>θ</mi></math> keeps both <math><msub><mi>θ</mi><mn>1</mn></msub></math> and <math><msub><mi>θ</mi><mn>2</mn></msub></math> inside a common, coordinate-aligned, linearly mode-connected basin around <math><mi>θ</mi></math>, where small displacements <math><mrow><msub><mi>τ</mi><mi>t</mi></msub><mo>=</mo><msub><mi>θ</mi><mi>t</mi></msub><mo>−</mo><mi>θ</mi></mrow></math> compose approximately additively.
+          </p>
+        </details>
+
+        <nav class="chapter-nav" aria-label="Chapter pagination">
+          <a href="07-synthesis.html">← Chapter 7 · Synthesis</a>
+          <a href="09-missing-bits.html">Next: The Missing Bits &amp; Bibliography →</a>
+        </nav>
+
+        <footer class="site-footer">
+          <p>
+            Adapted and expanded from Chapter 8 (pp. 149–160) of <em>The Little Book of Deep Learning</em> (v1.3) by François Fleuret (<a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">official PDF</a>). Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.
+          </p>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/ch08-widgets.js" defer></script>
+</body>
+</html>

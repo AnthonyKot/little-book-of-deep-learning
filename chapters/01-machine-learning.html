@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ch. 1 Machine Learning — The Little Book of Deep Learning</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+  <div class="progress-bar" aria-hidden="true">
+    <div id="progress-fill" class="progress-bar__fill"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="../index.html">
+        <span>← Contents</span>
+        <span class="brand__badge">Part I · Ch. 1</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell page-shell--with-toc">
+    <aside class="sidebar-toc" aria-label="Chapter sections">
+      <p class="sidebar-toc__title">On this page</p>
+      <ul class="sidebar-toc__list">
+        <li><a href="#learning-from-data">1.1 Learning from data</a></li>
+        <li><a href="#basis-regression">1.2 Basis function regression</a></li>
+        <li><a href="#why-deep-learning">↳ Why fixed bases break</a></li>
+        <li><a href="#sandbox">Interactive: Kernel fit lab</a></li>
+        <li><a href="#under-overfitting">1.3 Capacity &amp; inductive bias</a></li>
+        <li><a href="#categories">1.4 Categories of models</a></li>
+        <li><a href="#checkpoints">Intuition checkpoints</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <article class="prose">
+        <div class="chapter-kicker">Part I: Foundations · Chapter 1 (Fleuret pp. 11–19)</div>
+        <h1>Machine Learning</h1>
+        <p class="chapter-Lead">
+          Deep learning sits inside statistical machine learning, with one defining obsession: instead of hand-designing features and fitting a shallow predictor on top, we build <strong>deep compositions of simple parameterized mappings</strong> that learn representations end-to-end.
+        </p>
+
+        <section class="calibration-card" aria-label="Chapter adaptation summary">
+          <div class="calibration-card__header">
+            <span>Adaptation Notes for Chapter 1</span>
+            <span class="calibration-pill">MVP Review</span>
+          </div>
+          <div class="calibration-card__grid">
+            <div>
+              <strong>Condensed:</strong> Standard supervised/unsupervised vocabulary and introductory dataset framing (§1.1, §1.4).
+            </div>
+            <div>
+              <strong>Sharpened &amp; Widened:</strong> Why linear basis regression fails in high dimensions (§1.2), why hyperparameters cannot minimize training loss, what <em>inductive bias</em> means geometrically, and how LLMs collapse density modeling into classification.
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="learning-from-data">1.1 Learning from Data</h2>
+        <p>
+          Suppose we observe a high-dimensional signal <math><mi>x</mi></math> (say, a camera crop of a license plate in rain and glare) and want to predict an unknown quantity <math><mi>y</mi></math> (the character string). Writing an explicit analytical program relating raw pixel intensities to characters fails because real-world nuisance variation—lighting, perspective, blur, occlusion—is too entangled.
+        </p>
+        <p>
+          Instead, we collect a training set <math><mrow><mi>𝒟</mi><mo>=</mo><msubsup><mrow><mo>{</mo><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>,</mo><msub><mi>y</mi><mi>n</mi></msub><mo>)</mo><mo>}</mo></mrow><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></msubsup></mrow></math> and write a <strong>parametric model</strong> <math><mrow><mover><mi>y</mi><mo>^</mo></mover><mo>=</mo><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math>: a fixed computational graph whose behavior is modulated by <strong>trainable parameters</strong> (or <strong>weights</strong>) <math><mi>w</mi></math>. Training means finding <math><msup><mi>w</mi><mo>*</mo></msup></math> that minimizes a scalar <strong>loss</strong> <math><mrow><mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math> measuring discrepancy on <math><mi>𝒟</mi></math>. Almost the entire rest of this book is really about one question: <em>how should we structure <math><mi>f</mi></math> so that <math><msup><mi>w</mi><mo>*</mo></msup></math> is both computable and generalizes?</em>
+        </p>
+
+        <div class="callout callout--sharpen">
+          <p class="callout__title">Sharpening the Distinction: Weights vs. Hyperparameters</p>
+          <p>
+            Models depend on both weights <math><mi>w</mi></math> and <strong>hyperparameters</strong> (architecture depth, width, learning rate, regularization strength). Why not throw hyperparameters into <math><mi>w</mi></math> and optimize everything together on <math><mrow><mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math>?
+          </p>
+          <p>
+            First, structural choices (like layer count) are discrete. Second—and more fundamentally—hyperparameters govern <strong>model capacity and regularization</strong>. If you optimize a regularization penalty weight directly on the <em>training</em> loss, the optimal choice is always zero regularization and infinite capacity, memorizing <math><mi>𝒟</mi></math>. Hyperparameters fundamentally belong to an outer loop evaluated on held-out data.
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="basis-regression">1.2 Basis Function Regression</h2>
+        <p>
+          Before touching neural networks, look at the cleanest case where training requires <em>no iterative optimization at all</em>. Take scalar pairs <math><mrow><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>,</mo><msub><mi>y</mi><mi>n</mi></msub><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mn>2</mn></msup></mrow></math>, measure goodness via the <strong>mean squared error (MSE)</strong>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <mfrac><mn>1</mn><mi>N</mi></mfrac>
+            <munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
+            <msup>
+              <mrow><mo>(</mo><msub><mi>y</mi><mi>n</mi></msub><mo>−</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mo>)</mo></mrow>
+              <mn>2</mn>
+            </msup>
+          </mrow>
+        </math>
+
+        <p>
+          and define <math><mrow><mi>f</mi><mo>(</mo><mo>·</mo><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> as a linear combination of <math><mi>K</mi></math> <em>pre-defined, fixed</em> basis functions <math><mrow><msub><mi>f</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>f</mi><mi>K</mi></msub></mrow></math> (for example, Gaussian bumps spaced along the input axis):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><mi>K</mi></munderover>
+            <msub><mi>w</mi><mi>k</mi></msub>
+            <msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo>
+          </mrow>
+        </math>
+
+        <p>
+          Notice what is—and isn't—linear here. Each <math><mrow><msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math> can be wildly non-linear in <math><mi>x</mi></math>, so <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> bends smoothly in input space. Yet <math><mrow><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> is <strong>strictly linear in <math><mi>w</mi></math></strong>. Stacking the evaluated features into a design matrix <math><mrow><mi>Φ</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>N</mi><mo>×</mo><mi>K</mi></mrow></msup></mrow></math> with <math><mrow><msub><mi>Φ</mi><mrow><mi>n</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>=</mo><msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>)</mo></mrow></math> turns the loss into a convex quadratic bowl:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <mfrac><mn>1</mn><mi>N</mi></mfrac>
+            <msubsup><mrow><mo>‖</mo><mi>Φ</mi><mi>w</mi><mo>−</mo><mi>y</mi><mo>‖</mo></mrow><mn>2</mn><mn>2</mn></msubsup>
+            <mspace width="1.2em"></mspace>
+            <mo>⟹</mo>
+            <mspace width="1.2em"></mspace>
+            <msup><mi>Φ</mi><mo>⊤</mo></msup><mi>Φ</mi><msup><mi>w</mi><mo>*</mo></msup>
+            <mo>=</mo>
+            <msup><mi>Φ</mi><mo>⊤</mo></msup><mi>y</mi>
+          </mrow>
+        </math>
+
+        <p>
+          One linear solve gives the exact global optimum <math><msup><mi>w</mi><mo>*</mo></msup></math>. No learning rates, no local minima, no epochs.
+        </p>
+
+        <div class="callout callout--intuition" id="why-deep-learning">
+          <p class="callout__title">Widening the Picture: If Basis Regression Is Exact, Why Does Deep Learning Exist?</p>
+          <p>
+            In 1D, placing <math><mrow><mi>K</mi><mo>=</mo><mn>6</mn></mrow></math> Gaussian bumps across an interval works beautifully. Now try tiling a <math><mi>d</mi></math>-dimensional cube <math><msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></mrow><mi>d</mi></msup></math> at the same resolution of 6 bumps per axis: you need <math><mrow><mi>K</mi><mo>=</mo><msup><mn>6</mn><mi>d</mi></msup></mrow></math> basis functions. Even for a tiny <math><mrow><mn>32</mn><mo>×</mo><mn>32</mn></mrow></math> grayscale image (<math><mrow><mi>d</mi><mo>=</mo><mn>1024</mn></mrow></math>), <math><msup><mn>6</mn><mn>1024</mn></msup></math> dwarfs the number of atoms in the observable universe. Fixed local kernels rely on Euclidean distance in input space, which breaks down completely in high dimensions.
+          </p>
+          <p>
+            <strong>The core move of deep learning</strong> is to make the basis functions themselves parametric and composable: <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>,</mo><mi>θ</mi><mo>)</mo><mo>=</mo><msub><mo>∑</mo><mi>k</mi></msub><msub><mi>w</mi><mi>k</mi></msub><msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><mi>x</mi><mo>;</mo><mi>θ</mi><mo>)</mo></mrow></math>. Instead of blanketing all of <math><msup><mi>ℝ</mi><mi>d</mi></msup></math> with static bumps, the network steers a modest number of adaptive features onto the low-dimensional structure where data actually lives. <strong>The price we pay:</strong> <math><mi>f</mi></math> is no longer linear in its parameters, <math><mi>ℒ</mi></math> stops being convex, and closed-form linear algebra gives way to gradient-based representation learning.
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE SANDBOX -->
+        <section class="sandbox" id="sandbox" aria-label="Interactive Basis Function Regression Sandbox">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Basis Regression, Overfitting &amp; Conditioning (Figs. 1.1 &amp; 1.2)</h3>
+            <span class="sandbox__hint">Click anywhere on the plot to add a new training point</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Figure presets">
+            <button type="button" class="preset-btn" data-preset="fig11" aria-pressed="true">Fig. 1.1 · Clean Fit (N=40, K=6)</button>
+            <button type="button" class="preset-btn" data-preset="fig12" aria-pressed="false">Fig. 1.2 · Sparse Data Blowup (N=6, K=6)</button>
+            <button type="button" class="preset-btn" data-preset="underfit" aria-pressed="false">Underfitting (K=2)</button>
+            <button type="button" class="preset-btn" data-preset="regularized" aria-pressed="false">Fig. 1.2 + Weight Decay (λ=0.025)</button>
+            <button type="button" class="preset-btn" id="btn-resample">↻ Resample Data</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="basis-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__legend">
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent);"></span>Gaussian basis <math><mrow><msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math></span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--text-secondary);"></span>True underlying curve (dashed)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-warm);"></span>Optimal linear fit <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><msup><mi>w</mi><mo>*</mo></msup><mo>)</mo></mrow></math></span>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Training MSE (on dots)</span>
+              <span class="metric-box__value" id="metric-train">0.0000</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">True Curve MSE (test)</span>
+              <span class="metric-box__value" id="metric-test">0.0000</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Weight Norm ‖w*‖₂</span>
+              <span class="metric-box__value" id="metric-norm">0.00</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Regime</span>
+              <span class="metric-box__value" id="metric-regime">Well-fitted</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Training samples (<math><mi>N</mi></math>)</span>
+                <span class="control-group__val" id="val-n">40</span>
+              </span>
+              <input type="range" id="ctrl-n" min="4" max="60" step="1" value="40">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Basis count (<math><mi>K</mi></math> — capacity)</span>
+                <span class="control-group__val" id="val-k">6</span>
+              </span>
+              <input type="range" id="ctrl-k" min="1" max="14" step="1" value="6">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Kernel width (<math><mi>σ</mi></math>)</span>
+                <span class="control-group__val" id="val-sigma">0.09</span>
+              </span>
+              <input type="range" id="ctrl-sigma" min="0.05" max="0.35" step="0.01" value="0.09">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Ridge penalty (<math><mi>λ</mi></math> — preview §3.1)</span>
+                <span class="control-group__val" id="val-lambda">0 (none)</span>
+              </span>
+              <input type="range" id="ctrl-lambda" min="0" max="0.05" step="0.0025" value="0">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="under-overfitting">1.3 Underfitting, Overfitting &amp; Inductive Bias</h2>
+        <p>
+          Toggle between <strong>Fig. 1.1</strong> and <strong>Fig. 1.2</strong> in the lab above and watch the <strong>Weight Norm <math><msub><mrow><mo>‖</mo><msup><mi>w</mi><mo>*</mo></msup><mo>‖</mo></mrow><mn>2</mn></msub></math></strong> readout:
+        </p>
+        <ul>
+          <li><strong>Underfitting</strong> (<math><mrow><mi>K</mi><mo>=</mo><mn>2</mn></mrow></math>): The span of <math><mrow><mo>{</mo><msub><mi>f</mi><mn>1</mn></msub><mo>,</mo><msub><mi>f</mi><mn>2</mn></msub><mo>}</mo></mrow></math> simply cannot approximate the target's curvature. Both training error and test error stay high.</li>
+          <li><strong>Overfitting</strong> (Fig. 1.2 preset, <math><mrow><mi>N</mi><mo>=</mo><mn>6</mn><mo>,</mo><mi>K</mi><mo>=</mo><mn>6</mn></mrow></math>): Notice <em>why</em> the red curve erupts into a giant spike in the middle gap! Because no data point sits near the fourth Gaussian bump, <math><mrow><msup><mi>Φ</mi><mo>⊤</mo></msup><mi>Φ</mi></mrow></math> becomes nearly singular. To shave tiny residuals off the neighboring points, the linear solve assigns huge cancelling weights <math><msup><mi>w</mi><mo>*</mo></msup></math> whose tails cancel at the observed <math><msub><mi>x</mi><mi>n</mi></msub></math>—and explode everywhere no data is watching.</li>
+        </ul>
+
+        <p>
+          In classical applied ML, preventing this requires matching model flexibility (<strong>capacity</strong>) to the data volume by building the right <strong>inductive bias</strong> into <math><mi>f</mi></math>. An inductive bias isn't a vague philosophical preference—it is a concrete mathematical constraint on the hypothesis space or optimization trajectory:
+        </p>
+        <ul>
+          <li><strong>Smoothness bias</strong> (click <em>Fig. 1.2 + Weight Decay</em> above): Penalizing <math><mrow><mi>λ</mi><msubsup><mrow><mo>‖</mo><mi>w</mi><mo>‖</mo></mrow><mn>2</mn><mn>2</mn></msubsup></mrow></math> forbids huge cancelling coefficients, taming the spike without removing a single basis function.</li>
+          <li><strong>Translation equivariance</strong> (Convolutions, §4.2): Forcing the exact same local filter to run at every spatial location assumes visual patterns mean the same thing wherever they appear.</li>
+          <li><strong>Relational routing</strong> (Attention, §4.8): Assuming elements should aggregate information dynamically by pairwise content similarity rather than fixed grid proximity.</li>
+        </ul>
+
+        <div class="callout callout--modern">
+          <p class="callout__title">The Modern Twist: Why Giant Networks Defy Classical Overfitting</p>
+          <p>
+            Classical bias-variance intuition says: once parameter count vastly exceeds training examples, test error must blow up. Yet modern deep networks routinely have millions to hundreds of billions of weights—enough raw capacity to memorize pure random noise—and <strong>still generalize remarkably well</strong>.
+          </p>
+          <p>
+            We will revisit this in §3.6 and §3.7, but keep the core geometric reason in mind now: when a model is heavily over-parameterized, there is no longer a <em>unique</em> <math><msup><mi>w</mi><mo>*</mo></msup></math> that fits <math><mi>𝒟</mi></math>—there is a vast manifold of zero-loss solutions. Starting near small random weights and stepping gradually via Stochastic Gradient Descent acts as an <strong>implicit regularizer</strong>, landing on well-behaved, low-norm solutions shaped by the architecture's inductive bias rather than the jagged interpolants of an unregularized linear solve.
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="categories">1.4 Three Categories of Models—and How Deep Learning Blurs Them</h2>
+        <p>
+          Fleuret organizes machine learning problems into three canonical setups:
+        </p>
+
+        <div class="model-grid">
+          <div class="model-card">
+            <span class="model-card__tag">Supervised</span>
+            <h3>1. Regression</h3>
+            <p>
+              Predict a continuous vector <math><mrow><mi>y</mi><mo>∈</mo><msup><mi>ℝ</mi><mi>K</mi></msup></mrow></math> (e.g., 3D joint coordinates or bounding box offsets) from <math><mi>X</mi></math>, trained on <math><mrow><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>,</mo><msub><mi>y</mi><mi>n</mi></msub><mo>)</mo></mrow></math> ground-truth pairs.
+            </p>
+          </div>
+          <div class="model-card">
+            <span class="model-card__tag">Supervised</span>
+            <h3>2. Classification</h3>
+            <p>
+              Predict a discrete class <math><mrow><mi>Y</mi><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>C</mi><mo>}</mo></mrow></math>. Practically, the model still outputs a continuous vector in <math><msup><mi>ℝ</mi><mi>C</mi></msup></math>—one score (logit) per class—trained so the true class scores highest.
+            </p>
+          </div>
+          <div class="model-card">
+            <span class="model-card__tag">Unsupervised</span>
+            <h3>3. Density Modeling</h3>
+            <p>
+              Given raw samples <math><mrow><mo>{</mo><msub><mi>x</mi><mi>n</mi></msub><mo>}</mo></mrow></math> with <em>no</em> external labels, model the underlying data distribution <math><msub><mi>μ</mi><mi>X</mi></msub></math> itself—to evaluate likelihoods, draw new samples, or both.
+            </p>
+          </div>
+        </div>
+
+        <p>
+          The most important takeaway in §1.4 is Fleuret's closing remark: <strong>these three categories are not disjoint</strong>. In fact, modern generative AI is built directly on converting between them:
+        </p>
+        <ul>
+          <li><strong>Classification via continuous vector outputs:</strong> Neural classifiers don't output discrete integers directly (which have zero gradient); they output continuous log-unnormalized probabilities in <math><msup><mi>ℝ</mi><mi>C</mi></msup></math>.</li>
+          <li><strong>Density modeling as iterated classification (§3.2, §7.1):</strong> How do you model the joint probability distribution <math><mrow><mi>P</mi><mo>(</mo><msub><mi>X</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mi>T</mi></msub><mo>)</mo></mrow></math> of natural language? By the chain rule of probability, <math><mrow><mi>P</mi><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo><mo>=</mo><msubsup><mo>∏</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>T</mi></msubsup><mi>P</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>x</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo>)</mo></mrow></math>, an "unsupervised" density model over sequences decomposes into <math><mi>T</mi></math> standard <strong><math><mi>K</mi></math>-way classification problems</strong> (predicting the next token out of vocabulary <math><mrow><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>K</mi><mo>}</mo></mrow></math>).</li>
+          <li><strong>Diffusion image synthesis as iterated regression (§7.2):</strong> Modeling complex continuous image densities <math><msub><mi>μ</mi><mi>X</mi></msub></math> is turned into repeatedly solving a supervised denoising regression problem across noise levels.</li>
+        </ul>
+
+        <!-- ============================================================ -->
+        <h2 id="checkpoints">Quick Intuition Checkpoints</h2>
+        <p>Test your mental model before we move to Chapter 2:</p>
+
+        <details class="qa-card">
+          <summary>1. In §1.2, <math><mrow><msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mi>exp</mi><mo>(</mo><mo>−</mo><msup><mrow><mo>(</mo><mi>x</mi><mo>−</mo><msub><mi>c</mi><mi>k</mi></msub><mo>)</mo></mrow><mn>2</mn></msup><mo>/</mo><mn>2</mn><msup><mi>σ</mi><mn>2</mn></msup><mo>)</mo></mrow></math> is clearly non-linear. Why is fitting <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> still called a linear problem?</summary>
+          <p>
+            Optimization only cares about how <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> depends on the <strong>unknown parameters <math><mi>w</mi></math></strong>, not on the known inputs <math><mi>x</mi></math>. Once the centres <math><msub><mi>c</mi><mi>k</mi></msub></math> and width <math><mi>σ</mi></math> are fixed, every <math><mrow><msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>)</mo></mrow></math> evaluates to a constant number <math><msub><mi>Φ</mi><mrow><mi>n</mi><mo>,</mo><mi>k</mi></mrow></msub></math>. The moment you make the centres <math><msub><mi>c</mi><mi>k</mi></msub></math> trainable too, <math><mi>f</mi></math> becomes non-linear in its parameters—turning into a small radial-basis neural network with a non-convex loss.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>2. In the sandbox's Fig. 1.2 preset, why does the fitted curve shoot upward in the middle gap instead of staying near the true curve?</summary>
+          <p>
+            The MSE loss only evaluates <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> at the 6 observed <math><msub><mi>x</mi><mi>n</mi></msub></math> locations—it is completely blind to what happens at <math><mrow><mi>x</mi><mo>=</mo><mn>0.55</mn></mrow></math>. Because the central Gaussian basis function still has small non-zero tails at <math><mrow><mi>x</mi><mo>=</mo><mn>0.42</mn></mrow></math> and <math><mrow><mi>x</mi><mo>=</mo><mn>0.67</mn></mrow></math>, giving it a huge weight allows exact micro-adjustments at those sample points while causing a massive side-effect in the unmonitored gap. Adding even a tiny <math><mrow><mi>λ</mi><msubsup><mrow><mo>‖</mo><mi>w</mi><mo>‖</mo></mrow><mn>2</mn><mn>2</mn></msubsup></mrow></math> makes that trade-off unprofitable.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>3. Why was blurring "unsupervised density modeling" into "supervised classification" essential for scaling LLMs?</summary>
+          <p>
+            Human-labeled ground truth is expensive and caps out at millions of examples, whereas raw text on the internet spans trillions of tokens. Recasting sequence density <math><mrow><mi>P</mi><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo></mrow></math> via the chain rule turns every single token in raw unlabeled text into a crisp supervised multi-class target—giving us stable cross-entropy gradients on virtually unlimited data.
+          </p>
+        </details>
+
+        <nav class="chapter-nav" aria-label="Chapter pagination">
+          <a href="../index.html">← Index &amp; Foreword</a>
+          <a href="02-efficient-computation.html">Next: Chapter 2 · Efficient Computation →</a>
+        </nav>
+
+        <footer class="site-footer">
+          <p>
+            Adapted from Chapter 1 (pp. 11–19) of <em>The Little Book of Deep Learning</em> (v1.3) by François Fleuret (<a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">official PDF</a>). Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.
+          </p>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/ch01-sandbox.js" defer></script>
+</body>
+</html>

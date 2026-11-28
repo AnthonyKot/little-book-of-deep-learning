@@ -1,0 +1,806 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ch. 7 Synthesis — The Little Book of Deep Learning</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+  <div class="progress-bar" aria-hidden="true">
+    <div id="progress-fill" class="progress-bar__fill"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="../index.html">
+        <span>← Contents</span>
+        <span class="brand__badge">Part III · Ch. 7</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell page-shell--with-toc">
+    <aside class="sidebar-toc" aria-label="Chapter sections">
+      <p class="sidebar-toc__title">On this page</p>
+      <ul class="sidebar-toc__list">
+        <li><a href="#synthesis-overview">From prediction to synthesis</a></li>
+        <li><a href="#text-generation">7.1 Text generation</a></li>
+        <li><a href="#gpt3-scale">↳ Scaling GPT to 175B (GPT-3)</a></li>
+        <li><a href="#decoding-strategies">↳ Decoding, temperature &amp; top-p</a></li>
+        <li><a href="#sampling-lab">Interactive: Token sampling lab</a></li>
+        <li><a href="#in-context-learning">↳ Few-shot &amp; in-context learning</a></li>
+        <li><a href="#alignment-rlhf">↳ Foundation models &amp; RLHF</a></li>
+        <li><a href="#image-generation">7.2 Image generation</a></li>
+        <li><a href="#forward-diffusion">↳ Forward Gaussian degradation</a></li>
+        <li><a href="#reverse-denoising">↳ Variational reverse denoising</a></li>
+        <li><a href="#diffusion-lab">Interactive: 2D diffusion lab</a></li>
+        <li><a href="#text-conditioned">↳ Text-conditioned synthesis</a></li>
+        <li><a href="#checkpoints">Intuition checkpoints</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <article class="prose">
+        <div class="chapter-kicker">Part III: Applications · Chapter 7 (Fleuret pp. 141–148)</div>
+        <h1>Synthesis</h1>
+        <p class="chapter-Lead">
+          A second major category of deep learning applications—distinct from predicting an unknown label or coordinate from an observed input—is <strong>synthesis</strong>: fitting a probability density model <math><msub><mi>μ</mi><mi>X</mi></msub></math> to high-dimensional training examples and constructing an algorithmic procedure to draw brand-new realizations <math><mrow><mi>x</mi><mo>∼</mo><msub><mi>μ</mi><mi>X</mi></msub></mrow></math> from it.
+        </p>
+
+        <section class="calibration-card" aria-label="Chapter adaptation summary">
+          <div class="calibration-card__header">
+            <span>Full-Depth Edition · Chapter 7</span>
+            <span class="calibration-pill">Full Book Scope + Generative Geometry</span>
+          </div>
+          <div class="calibration-card__grid">
+            <div>
+              <strong>Complete Book Coverage:</strong> Density modeling &amp; sampling, GPT &amp; GPT-3 (175B) architecture specs, world knowledge in next-token prediction, Figure 7.1 few-shot prompting, emergent reasoning &amp; foundation models, RLHF alignment, forward &amp; reverse denoising diffusion (Eq. 7.1, Figure 7.2), variational training objective, and CLIP-guided image synthesis.
+            </div>
+            <div>
+              <strong>Widened Explanations:</strong> Parameter accounting inside GPT-3, temperature &amp; nucleus (top-<math><mi>p</mi></math>) decoding math, how causal attention implements gradient-free meta-learning in activation space, why iterative stochastic denoising escapes §6.1's blurry conditional-mean trap, and score-based / classifier-free guidance.
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="synthesis-overview">Why High-Dimensional Density Modeling &amp; Sampling Are Hard</h2>
+        <p>
+          In Chapter 6 (<em>Prediction</em>), every task began with an information-rich input signal <math><mi>X</mi></math>—a photograph, an audio spectrogram, or a game frame—and sought a deterministic summary <math><mover><mi>y</mi><mo>^</mo></mover></math>: a class index, bounding boxes, or a clean conditional expectation <math><mrow><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo></mrow></math>. Even when the input had millions of dimensions, the target output either lived in a small space or was tightly pinned down by <math><mi>X</mi></math>.
+        </p>
+        <p>
+          <strong>Synthesis</strong> flips the problem upside down. Returning to the third category of machine learning introduced in §1.4 (<em>Density modeling</em>), we are given an unlabeled dataset <math><mrow><mi>𝒟</mi><mo>=</mo><mo>{</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>N</mi></msub><mo>}</mo></mrow></math> of complex objects—paragraphs of text or high-resolution RGB images—and must build a model that both captures the underlying probability law <math><msub><mi>μ</mi><mi>X</mi></msub></math> and lets us <strong>sample</strong> plausible, diverse new points <math><mrow><mi>x</mi><mo>∼</mo><msub><mover><mi>μ</mi><mo>^</mo></mover><mi>X</mi></msub></mrow></math> that do not merely copy training examples.
+        </p>
+        <p>
+          Geometrically, the obstacle is the extreme sparsity of natural signals inside ambient space. A modest <math><mrow><mn>256</mn><mo>×</mo><mn>256</mn></mrow></math> RGB image is a vector in <math><msup><mi>ℝ</mi><mrow><mn>196,608</mn></mrow></msup></math>. Coherent photographs occupy an astronomically thin, intricately folded low-dimensional manifold inside that space; drawing pixels independently at random produces television static with probability virtually equal to <math><mn>1</mn></math>. Worse, if a model tries to hedge its bets between two plausible outputs—say, a dog facing left and a dog facing right—any linear average lands off the manifold in a ghostly two-headed blur.
+        </p>
+        <p>
+          Modern generative deep learning conquers this curse of dimensionality through a shared structural trick: <strong>never generate a high-dimensional object in a single monolithic leap</strong>. Instead, factorize one intractable joint draw into a sequence of much simpler conditional steps:
+        </p>
+
+        <div class="model-grid" aria-label="Comparison of autoregressive and diffusion synthesis">
+          <div class="model-card">
+            <span class="model-card__tag">§7.1 · Discrete Sequences</span>
+            <h3>Autoregressive Factorization</h3>
+            <p style="margin-block-end: 0; font-size: 0.92rem;">
+              Decomposes a sequence <math><mrow><mo>(</mo><msub><mi>X</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mi>T</mi></msub><mo>)</mo></mrow></math> left-to-right via the exact probability chain rule (§3.2). Each step is a standard categorical classification over a finite vocabulary <math><mrow><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>V</mi><mo>}</mo></mrow></math> conditioned on all previously sampled tokens.
+            </p>
+          </div>
+          <div class="model-card">
+            <span class="model-card__tag">§7.2 · Continuous Signals</span>
+            <h3>Iterative Reverse Denoising</h3>
+            <p style="margin-block-end: 0; font-size: 0.92rem;">
+              Decomposes an image across noise scales <math><mrow><msub><mi>x</mi><mi>T</mi></msub><mo>→</mo><msub><mi>x</mi><mrow><mi>T</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>→</mo><mo>⋯</mo><mo>→</mo><msub><mi>x</mi><mn>0</mn></msub></mrow></math>. Starts from pure Gaussian white noise <math><mrow><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math> and applies <math><mi>T</mi></math> small, learned stochastic nudges that crystallize global layout first and crisp textures last.
+            </p>
+          </div>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="text-generation">7.1 Text Generation</h2>
+        <p>
+          The standard approach to text synthesis combines two pillars we built earlier in the book: the <strong>causal autoregressive framework</strong> of §3.2 and the <strong>Multi-Head Attention architecture</strong> of §4.8 and §5.3. Specifically, the blueprint behind modern text generation is the <strong>Generative Pre-trained Transformer (GPT)</strong> introduced by Radford et al. [2018] (recall Figure 5.8).
+        </p>
+        <p>
+          Let us briefly reconnect how its pieces fit together. A BPE tokenizer (§3.2) maps raw text into a sequence of integer token indices in a finite vocabulary <math><mrow><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>V</mi><mo>}</mo></mrow></math> (typically <math><mrow><mi>V</mi><mo>≈</mo><mn>32,000</mn><mtext>–</mtext><mn>100,000</mn></mrow></math> sub-word fragments). A token embedding table (§4.9) plus positional encodings (§4.10) lift those discrete integers into <math><mi>D</mi></math>-dimensional vectors, which pass through a deep stack of <strong>causal self-attention blocks</strong> and position-wise feed-forward MLPs wrapped in residual connections and layer normalization. Because the triangular causal mask prevents position <math><mi>t</mi></math> from attending to future positions <math><mrow><mi>s</mi><mo>&gt;</mo><mi>t</mi></mrow></math>, a single parallel forward pass during training computes next-token logits for every prefix simultaneously, minimizing the sum of per-token cross-entropy losses across massive unlabeled text corpora.
+        </p>
+
+        <h3 id="gpt3-scale">Scaling the GPT Blueprint: Anatomy of GPT-3 (175B)</h3>
+        <p>
+          What happens when this exact architecture—without changing a single equation of the attention operator or the cross-entropy loss—is scaled up by three orders of magnitude according to the scaling laws of §3.7? A watershed demonstration was OpenAI's <strong>175-billion-parameter GPT-3</strong> [Brown et al., 2020].
+        </p>
+        <p>
+          Fleuret highlights GPT-3's exact architectural dimensions because they reveal the clean, repetitive geometry of frontier language models: GPT-3 stacks <strong>96 causal self-attention blocks</strong>, each equipped with <strong>96 parallel attention heads</strong>, operating on a residual stream of token dimension <math><mrow><mi>D</mi><mo>=</mo><mn>12,288</mn></mrow></math>, with an internal hidden dimension of <math><mrow><mn>49,152</mn><mo>=</mo><mn>4</mn><mi>D</mi></mrow></math> inside the two-layer MLP of every feed-forward block.
+        </p>
+
+        <div class="table-wrap">
+          <table class="data-table" aria-label="Architectural hyperparameters and parameter budget of GPT-3">
+            <thead>
+              <tr>
+                <th>Component / Hyperparameter</th>
+                <th>GPT-3 Specification</th>
+                <th>Parameter &amp; Subspace Accounting</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Depth (<math><mi>N</mi></math> blocks)</strong></td>
+                <td><math><mn>96</mn></math> sequential blocks</td>
+                <td>Each block applies pre-norm causal Multi-Head Attention + pre-norm GELU MLP with residual sums.</td>
+              </tr>
+              <tr>
+                <td><strong>Token width (<math><mi>D</mi></math>)</strong></td>
+                <td><math><mrow><mn>12,288</mn></mrow></math> channels</td>
+                <td>Every token's evolving state lives in <math><msup><mi>ℝ</mi><mrow><mn>12,288</mn></mrow></msup></math> from embedding to final readout.</td>
+              </tr>
+              <tr>
+                <td><strong>Attention heads (<math><mi>H</mi></math>)</strong></td>
+                <td><math><mn>96</mn></math> heads / block</td>
+                <td>Per-head subspace width <math><mrow><msup><mi>D</mi><mtext>QK</mtext></msup><mo>=</mo><msup><mi>D</mi><mtext>V</mtext></msup><mo>=</mo><mn>12,288</mn><mo>/</mo><mn>96</mn><mo>=</mo><mn>128</mn></mrow></math>. Matrices <math><mrow><msup><mi>W</mi><mtext>Q</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>K</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>V</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>O</mtext></msup></mrow></math> hold <math><mrow><mn>4</mn><msup><mi>D</mi><mn>2</mn></msup><mo>≈</mo><mn>604</mn><mtext>M</mtext></mrow></math> weights/block.</td>
+              </tr>
+              <tr>
+                <td><strong>MLP hidden width (<math><msub><mi>D</mi><mtext>ffw</mtext></msub></math>)</strong></td>
+                <td><math><mrow><mn>49,152</mn></mrow></math> (<math><mrow><mo>=</mo><mn>4</mn><mi>D</mi></mrow></math>)</td>
+                <td>Expansion <math><mrow><mi>D</mi><mo>→</mo><mn>4</mn><mi>D</mi></mrow></math> and projection <math><mrow><mn>4</mn><mi>D</mi><mo>→</mo><mi>D</mi></mrow></math> hold <math><mrow><mn>8</mn><msup><mi>D</mi><mn>2</mn></msup><mo>≈</mo><mn>1.21</mn><mtext>B</mtext></mrow></math> weights/block (two-thirds of total parameters!).</td>
+              </tr>
+              <tr>
+                <td><strong>Total parameter count</strong></td>
+                <td><strong><math><mrow><mo>≈</mo><mn>175</mn><mo>×</mo><msup><mn>10</mn><mn>9</mn></msup></mrow></math></strong></td>
+                <td><math><mrow><mn>96</mn><mo>×</mo><mn>12</mn><msup><mi>D</mi><mn>2</mn></msup><mo>=</mo><mn>1,152</mn><mo>×</mo><msup><mrow><mn>12,288</mn></mrow><mn>2</mn></msup><mo>≈</mo><mn>173.95</mn><mtext>B</mtext></mrow></math> transformer weights + vocabulary &amp; positional embeddings.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Why Next-Token Prediction Compresses a World Model</h3>
+        <p>
+          When a high-capacity GPT is trained on hundreds of billions or trillions of tokens harvested across books, encyclopedias, scientific articles, source code, and web discussions, the resulting <strong>Large Language Model (LLM)</strong> acquires capabilities that initially stunned even seasoned machine learning researchers. At first glance, "predict the next sub-word token" sounds like a shallow statistical parlor trick—an overgrown autocomplete. Why should a density estimator over strings know anything about reality?
+        </p>
+        <p>
+          Consider Fleuret's three concrete prefixes and ask what internal computation is required to assign low cross-entropy loss to the true next word:
+        </p>
+        <ul>
+          <li><code>"The capital of Japan is"</code> — Minimizing perplexity here forces the network's weights (particularly the key-value associative memories inside those <math><mrow><mn>49,152</mn></mrow></math>-wide MLP layers) to store structured relational world knowledge mapping geopolitical entities to facts (<code>Tokyo</code>).</li>
+          <li><code>"if water is heated to 100 degrees Celsius it turns into"</code> — Predicting <code>steam</code> or <code>vapor</code> across millions of varied phrasings requires encoding physical phase transitions, units of measurement, and causal counterfactuals ("if <math><mi>A</mi></math> happens, <math><mi>B</mi></math> follows").</li>
+          <li><code>"because her puppy was sick, Jane was"</code> — Predicting <code>worried</code>, <code>sad</code>, or <code>heartbroken</code> rather than <code>delighted</code> demands an implicit model of human attachment, causal attribution, and emotional psychology (theory of mind).</li>
+        </ul>
+        <p>
+          Mathematically, minimizing expected cross-entropy <math><mrow><mo>−</mo><mi>𝔼</mi><mo>[</mo><mi>log</mi><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><msub><mi>X</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>X</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo>)</mo><mo>]</mo></mrow></math> is strictly equivalent to minimizing the Kullback–Leibler divergence between the true distribution of human text and the model's distribution—and by Shannon's source coding theorem, equivalent to <strong>optimal lossless compression</strong>. Because human text is a projection of physical laws, logic, social intent, and factual history, compressing trillions of tokens into 175 billion parameters forces gradient descent to discover compact, reusable circuits that simulate those underlying generative mechanisms rather than memorizing surface <math><mi>n</mi></math>-grams.
+        </p>
+
+        <h3 id="decoding-strategies">Turning Logits into Text: Temperature and Nucleus (Top-<math><mi>p</mi></math>) Sampling</h3>
+        <p>
+          Once trained, generating text proceeds sequentially along the red causal feedback arrows of Figure 3.1: feed the current sequence <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>)</mo></mrow></math> through the Transformer to obtain a logit vector <math><mrow><msub><mi>l</mi><mi>t</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mi>V</mi></msup></mrow></math>, sample one token <math><msub><mi>x</mi><mi>t</mi></msub></math>, append it to the context, and repeat. In practice, <em>how</em> we sample <math><msub><mi>x</mi><mi>t</mi></msub></math> from <math><msub><mi>l</mi><mi>t</mi></msub></math> dramatically shapes generation quality.
+        </p>
+        <p>
+          Before applying the softargmax (§3.1), decoders rescale the logits by a positive hyperparameter <math><mrow><mi>τ</mi><mo>&gt;</mo><mn>0</mn></mrow></math> called the <strong>temperature</strong> (borrowing the Boltzmann distribution from statistical mechanics):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mover><mi>P</mi><mo>^</mo></mover><mi>τ</mi></msub>
+            <mo>(</mo><msub><mi>X</mi><mi>t</mi></msub><mo>=</mo><mi>k</mi><mo>∣</mo><msub><mi>x</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo>)</mo>
+            <mo>=</mo>
+            <mfrac>
+              <mrow><mi>exp</mi><mo>(</mo><msub><mi>l</mi><mrow><mi>t</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>/</mo><mi>τ</mi><mo>)</mo></mrow>
+              <mrow><munderover><mo>∑</mo><mrow><mi>z</mi><mo>=</mo><mn>1</mn></mrow><mi>V</mi></munderover><mi>exp</mi><mo>(</mo><msub><mi>l</mi><mrow><mi>t</mi><mo>,</mo><mi>z</mi></mrow></msub><mo>/</mo><mi>τ</mi><mo>)</mo></mrow>
+            </mfrac>
+            <mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <ul>
+          <li><strong>Greedy / low-temperature decoding (<math><mrow><mi>τ</mi><mo>→</mo><msup><mn>0</mn><mo>+</mo></msup></mrow></math>):</strong> Logit gaps <math><mrow><mo>(</mo><msub><mi>l</mi><mrow><mi>t</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>−</mo><msub><mi>l</mi><mrow><mi>t</mi><mo>,</mo><msup><mi>k</mi><mo>*</mo></msup></mrow></msub><mo>)</mo><mo>/</mo><mi>τ</mi></mrow></math> blow up to <math><mrow><mo>−</mo><mi>∞</mi></mrow></math> for every non-maximal token, concentrating 100% of the mass on <math><mrow><msub><mi>argmax</mi><mi>k</mi></msub><mspace width="0.16em"></mspace><msub><mi>l</mi><mrow><mi>t</mi><mo>,</mo><mi>k</mi></mrow></msub></mrow></math>. Optimal for factual lookup or code syntax, greedy decoding on open-ended prose notoriously gets trapped in repetitive, robotic loops.</li>
+          <li><strong>Unmodified ancestral sampling (<math><mrow><mi>τ</mi><mo>=</mo><mn>1</mn></mrow></math>) &amp; the long-tail trap:</strong> Sampling directly from <math><msub><mover><mi>P</mi><mo>^</mo></mover><mn>1</mn></msub></math> matches the trained chain-rule density, but across <math><mrow><mi>V</mi><mo>=</mo><mn>50,000</mn></mrow></math> vocabulary items, tens of thousands of nonsensical tokens carrying tiny probabilities like <math><msup><mn>10</mn><mrow><mo>−</mo><mn>6</mn></mrow></msup></math> each can sum to a few percent of total probability mass. Over a 200-token paragraph, an off-manifold "tail draw" eventually occurs—and because generation is autoregressive, the model must then condition on its own mistake, compounding incoherence.</li>
+          <li><strong>Nucleus (Top-<math><mi>p</mi></math>) truncation:</strong> Sort vocabulary tokens in descending order of probability <math><mrow><msub><mi>p</mi><mrow><mo>(</mo><mn>1</mn><mo>)</mo></mrow></msub><mo>≥</mo><msub><mi>p</mi><mrow><mo>(</mo><mn>2</mn><mo>)</mo></mrow></msub><mo>≥</mo><mo>⋯</mo><mo>≥</mo><msub><mi>p</mi><mrow><mo>(</mo><mi>V</mi><mo>)</mo></mrow></msub></mrow></math>, retain only the smallest prefix ("nucleus") whose cumulative mass reaches threshold <math><mrow><mi>p</mi><mo>∈</mo><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></mrow></math> (such as <math><mrow><mi>p</mi><mo>=</mo><mn>0.9</mn></mrow></math>), zero out the entire noisy tail, and renormalize. Unlike fixed top-<math><mi>k</mi></math> truncation, top-<math><mi>p</mi></math> adapts dynamically to model certainty: when the prefix is <code>"The capital of Japan is"</code>, the nucleus shrinks to a single token (<code>Tokyo</code>); when the prefix is <code>"Jane was"</code>, it expands to encompass several plausible emotional adjectives.</li>
+        </ul>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 1: AUTOREGRESSIVE TOKEN SAMPLING & TEMPERATURE LAB -->
+        <section class="sandbox" id="sampling-lab" aria-label="Interactive Autoregressive Token Sampling and Temperature Lab">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Autoregressive Next-Token Sampling (<math><mi>τ</mi></math> &amp; Top-<math><mi>p</mi></math>)</h3>
+            <span class="sandbox__hint">Explore Fleuret's §7.1 world-knowledge prompts from deterministic argmax to high-entropy sampling</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Prompt presets">
+            <button type="button" class="preset-btn" data-prompt="puppy" aria-pressed="true">Psychology: "…puppy was sick, Jane was ___"</button>
+            <button type="button" class="preset-btn" data-prompt="japan" aria-pressed="false">Geography: "The capital of Japan is ___"</button>
+            <button type="button" class="preset-btn" data-prompt="water" aria-pressed="false">Physics: "…100 degrees Celsius it turns into ___"</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap" style="aspect-ratio: 16 / 10;">
+            <canvas id="sampling-canvas" class="sandbox__canvas" style="cursor: default;"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Active Top-p Nucleus</span>
+              <span class="metric-box__value" id="met-nucleus">5 / 10 tokens</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Top-1 Token Mass</span>
+              <span class="metric-box__value" id="met-top1">0.0%</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Distribution Entropy</span>
+              <span class="metric-box__value" id="met-entropy">0.00 bits</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Effective Perplexity</span>
+              <span class="metric-box__value" id="met-perplexity">1.00 choices</span>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block-end: 0.75rem;">
+            <button type="button" class="preset-btn" id="btn-sample-one">🎲 Sample Next Token</button>
+            <button type="button" class="preset-btn" id="btn-sample-burst">⚡ Draw 50 Samples</button>
+            <button type="button" class="preset-btn" id="btn-sample-reset">Reset Empirical Counts</button>
+          </div>
+
+          <div id="sampling-readout" class="formula-readout"></div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Temperature (<math><mi>τ</mi></math> — sharpens or flattens logits)</span>
+                <span class="control-group__val" id="val-temp">1.00</span>
+              </span>
+              <input type="range" id="ctrl-temp" min="0.10" max="2.50" step="0.05" value="1.00">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Top-<math><mi>p</mi></math> Nucleus Threshold (prunes tail noise)</span>
+                <span class="control-group__val" id="val-topp">0.90</span>
+              </span>
+              <input type="range" id="ctrl-topp" min="0.10" max="1.00" step="0.05" value="0.90">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h3 id="in-context-learning">Few-Shot Prediction &amp; How Attention Meta-Learns In-Context</h3>
+        <p>
+          Because an LLM models the joint distribution of arbitrary natural text, any classification or regression problem that can be formatted as text suddenly becomes solvable <em>without updating a single model parameter</em>. Specifically, when only a handful of labeled examples exist, we can serialize them directly into the input sequence—called the <strong>prompt</strong>—and let the autoregressive generator complete the missing label. This capability is known as <strong>few-shot prediction</strong> (or <em>in-context learning</em>), illustrated in Fleuret's Figure 7.1 even on a modest 120-million-parameter GPT model:
+        </p>
+
+        <figure class="figure-card" aria-label="Figure 7.1: Examples of few-shot prediction with a GPT model">
+          <div class="prompt-card" style="margin-block: 0;">
+            <div class="prompt-card__item">
+              <span class="prompt-card__label">Example 1 · Few-Shot Sentiment Classification (Positive Query)</span>
+              I: I love apples, O: positive, I: music is my passion, O: positive, I: my job is boring, O: negative, I: frozen pizzas are awesome, O: <span class="prompt-gen">positive,</span>
+            </div>
+            <div class="prompt-card__item">
+              <span class="prompt-card__label">Example 2 · Few-Shot Sentiment Classification (Negative Query)</span>
+              I: I love apples, O: positive, I: music is my passion, O: positive, I: my job is boring, O: negative, I: frozen pizzas taste like cardboard, O: <span class="prompt-gen">negative,</span>
+            </div>
+            <div class="prompt-card__item">
+              <span class="prompt-card__label">Example 3 · Few-Shot Domain Classification (Physics Query)</span>
+              I: water boils at 100 degrees, O: physics, I: the square root of two is irrational, O: mathematics, I: the set of prime numbers is infinite, O: mathematics, I: gravity is proportional to the mass, O: <span class="prompt-gen">physics,</span>
+            </div>
+            <div class="prompt-card__item">
+              <span class="prompt-card__label">Example 4 · Few-Shot Domain Classification (Mathematics Query)</span>
+              I: water boils at 100 degrees, O: physics, I: the square root of two is irrational, O: mathematics, I: the set of prime numbers is infinite, O: mathematics, I: squares are rectangles, O: <span class="prompt-gen">mathematics,</span>
+            </div>
+          </div>
+          <figcaption>
+            <strong>Figure 7.1 (after Fleuret p. 143):</strong> Examples of few-shot prediction with a 120-million-parameter GPT model from Hugging Face. In each transcript, the regular-weight prefix was provided as a <strong>prompt</strong>, and the frozen model generated the highlighted token in bold—inferring both the candidate label space and the semantic decision boundary purely at inference time.
+          </figcaption>
+        </figure>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Structural Intuition: How Does a Frozen Network "Learn" From 3 Examples Without Gradient Descent?</p>
+          <p>
+            In classical supervised learning (§1.1, §3.3), adapting to training pairs <math><mrow><mo>{</mo><mo>(</mo><msub><mi>x</mi><mi>k</mi></msub><mo>,</mo><msub><mi>y</mi><mi>k</mi></msub><mo>)</mo><mo>}</mo></mrow></math> requires running backpropagation to mutate the weight matrices <math><mi>w</mi></math>. During few-shot prompting, <strong><math><mi>w</mi></math> is completely frozen</strong>—yet flipping the query from <code>"frozen pizzas are awesome"</code> to <code>"frozen pizzas taste like cardboard"</code> flips the output from <code>positive</code> to <code>negative</code>, and swapping the demonstration labels to <code>physics</code> / <code>mathematics</code> switches the classifier's entire output ontology!
+          </p>
+          <p>
+            Look back at the attention equation <math><mrow><msub><mi>Y</mi><mi>q</mi></msub><mo>=</mo><msub><mo>∑</mo><mrow><mi>k</mi><mo>≤</mo><mi>q</mi></mrow></msub><msub><mi>A</mi><mrow><mi>q</mi><mo>,</mo><mi>k</mi></mrow></msub><msub><mi>V</mi><mi>k</mi></msub></mrow></math> (§4.8). Although the projection matrices <math><mrow><msup><mi>W</mi><mtext>Q</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>K</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>V</mtext></msup></mrow></math> are fixed, the <strong>key and value tensors <math><mrow><mi>K</mi><mo>=</mo><mi>X</mi><msup><mi>W</mi><mtext>K</mtext></msup></mrow></math> and <math><mrow><mi>V</mi><mo>=</mo><mi>X</mi><msup><mi>W</mi><mtext>V</mtext></msup></mrow></math> are constructed dynamically on the fly from the prompt tokens <math><mi>X</mi></math></strong>:
+          </p>
+          <ol>
+            <li><strong>Early layers</strong> summarize each clause (e.g., encoding positive hedonic valence on <code>"awesome"</code> and negative valence on <code>"cardboard"</code>) and copy that summary forward onto the delimiter token <code>"O:"</code> and its following label token.</li>
+            <li><strong>Middle attention heads (induction &amp; task heads)</strong> emit a query <math><msub><mi>Q</mi><mi>T</mi></msub></math> from the final <code>"O:"</code> that matches earlier <code>"O:"</code> keys whose preceding input clause shares semantic features with the final query clause, retrieving the associated demonstration label vector <math><msub><mi>V</mi><mi>k</mi></msub></math> into the residual stream!</li>
+          </ol>
+          <p>
+            In short, pre-training uses slow <strong>weight-space optimization</strong> (SGD) to wire general-purpose associative lookup circuits; prompting uses fast <strong>activation-space conditioning</strong> inside <math><mrow><mi>Q</mi><msup><mi>K</mi><mo>⊤</mo></msup><mi>V</mi></mrow></math> as an ephemeral, differentiable associative memory!
+          </p>
+        </div>
+
+        <p>
+          Even more remarkably, as parameter counts scale past tens of billions, carefully structured prompts unlock open-ended <strong>question answering</strong>, multi-step <strong>problem solving</strong>, and <strong>chain-of-thought</strong> generation—producing intermediate logical deductions step by step before stating a final answer—whose behavior appears eerily close to high-level human reasoning [Chowdhery et al., 2022; Bubeck et al., 2023]. (We will examine the mechanics of Chain-of-Thought prompting in detail in §8.1, noting how emitting intermediate tokens effectively gives a fixed-depth Transformer extra serial working memory.)
+        </p>
+
+        <h3 id="alignment-rlhf">Foundation Models, the Alignment Gap, and RLHF</h3>
+        <p>
+          Because a single pre-trained network can be steered toward translation, summarization, sentiment classification, coding, and reasoning without task-specific architectural redesign, Bommasani et al. [2021] coined the term <strong>foundation models</strong> for such large-scale general-purpose backbones.
+        </p>
+        <p>
+          Yet a raw, purely pre-trained LLM harbors a fundamental flaw when deployed directly to human users: <strong>its training objective does not match interactive assistance</strong>. Pre-training corpora aggregate novels, encyclopedia articles, Reddit/forum threads, news wires, and personal blogs. Asked <code>"Explain how photosynthesis works in three bullet points,"</code> a base model trained solely on document continuation might reply with <code>"Question 2: Explain cellular respiration in three bullet points"</code>—because in its training distribution, numbered prompts most frequently appeared inside exam worksheets rather than helpful Q&amp;A transcripts! Similarly, forum threads contain sarcasm, misinformation, and hostility alongside expert answers, and a pure density model faithfully reproduces every mode in proportion to its web frequency.
+        </p>
+        <p>
+          Bridging this discrepancy between <em>internet document statistics</em> and <em>helpful assistant dialog</em> relies on post-training <strong>fine-tuning</strong> (§3.6). The dominant paradigm, pioneered at scale by Ouyang et al. [2022] (InstructGPT), is <strong>Reinforcement Learning from Human Feedback (RLHF)</strong>, which unfolds in three stages:
+        </p>
+
+        <div class="hierarchy-flow" aria-label="Three-stage RLHF alignment pipeline">
+          <div class="tier-box">
+            <span class="tier-box__kicker">Stage 1 · Behavioral Cloning</span>
+            <span class="tier-box__name">Supervised Fine-Tuning (SFT)</span>
+            <span class="tier-box__stats">~10k–100k human responses</span>
+            <span class="tier-box__desc">Human annotators write ideal assistant replies to diverse prompts; the base LLM is fine-tuned via standard next-token cross-entropy.</span>
+          </div>
+          <div class="tier-box">
+            <span class="tier-box__kicker">Stage 2 · Preference Modeling</span>
+            <span class="tier-box__name">Reward Network <math><mrow><msub><mi>r</mi><mi>ϕ</mi></msub><mo>(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>)</mo></mrow></math></span>
+            <span class="tier-box__stats">Pairwise rankings <math><mrow><msub><mi>y</mi><mi>w</mi></msub><mo>≻</mo><msub><mi>y</mi><mi>l</mi></msub></mrow></math></span>
+            <span class="tier-box__desc">Users rate or rank multiple candidate responses per prompt; a reward model is trained to predict scalar human preference scores.</span>
+          </div>
+          <div class="tier-box tier-box--fast">
+            <span class="tier-box__kicker">Stage 3 · Policy Optimization</span>
+            <span class="tier-box__name">RL Fine-Tuning (PPO)</span>
+            <span class="tier-box__stats">Maximize <math><mrow><mi>𝔼</mi><mo>[</mo><msub><mi>r</mi><mi>ϕ</mi></msub><mo>]</mo><mo>−</mo><mi>β</mi><msub><mi>D</mi><mtext>KL</mtext></msub></mrow></math></span>
+            <span class="tier-box__desc">The LLM acts as an RL policy (§6.7) generating completions to maximize predicted reward while anchored near the SFT distribution.</span>
+          </div>
+        </div>
+
+        <p>
+          Why combine both human-written responses and human preference ratings through Reinforcement Learning (§6.7) instead of stopping at Stage 1? Two practical and statistical insights explain RLHF's effectiveness:
+        </p>
+        <ol>
+          <li><strong>Evaluation is vastly easier than generation:</strong> Asking a human to write a flawless 500-word explanation of quantum error correction or debug subtle Python code from scratch is slow and noisy, capping SFT datasets at modest sizes. Asking a human which of two model-generated drafts <math><mrow><mo>(</mo><msub><mi>y</mi><mi>a</mi></msub><mo>,</mo><msub><mi>y</mi><mi>b</mi></msub><mo>)</mo></mrow></math> is clearer, more factual, and safer takes seconds.</li>
+          <li><strong>Training a reward network <math><mrow><msub><mi>r</mi><mi>ϕ</mi></msub><mo>(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>)</mo></mrow></math> unlocks on-policy exploration:</strong> Because sampling discrete tokens is non-differentiable, you cannot backpropagate straight from a reward score through token argmax/sampling choices. Casting the LLM <math><mrow><msub><mi>π</mi><mi>θ</mi></msub><mo>(</mo><mi>y</mi><mo>∣</mo><mi>x</mi><mo>)</mo></mrow></math> as a Markovian policy (where the prompt plus tokens generated so far form the state <math><msub><mi>S</mi><mi>t</mi></msub></math>, picking the next token is action <math><msub><mi>A</mi><mi>t</mi></msub></math>, and <math><mrow><msub><mi>r</mi><mi>ϕ</mi></msub><mo>(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>)</mo></mrow></math> supplies the episode return) allows Reinforcement Learning to actively suppress hallucinations and unhelpful habits on the model's <em>own</em> generated trajectories—while a KL-divergence penalty relative to the SFT checkpoint prevents the policy from "reward-hacking" degenerate strings that exploit blind spots in <math><msub><mi>r</mi><mi>ϕ</mi></msub></math>.</li>
+        </ol>
+
+        <!-- ============================================================ -->
+        <h2 id="image-generation">7.2 Image Generation</h2>
+        <p>
+          Whereas text naturally breaks into a 1D sequence of discrete tokens, natural images are continuous, high-dimensional 2D grids <math><mrow><mi>x</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>3</mn><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></msup></mrow></math> with strong spatial correlations in every direction simultaneously. Multiple deep generative paradigms have tackled continuous density modeling—notably Variational Autoencoders (VAEs) and Generative Adversarial Networks (GANs), summarized in <em>The Missing Bits</em>—but the dominant breakthrough for photorealistic image synthesis relies on <strong>inverting a gradual diffusion process</strong> [Ho et al., 2020].
+        </p>
+        <p>
+          As Fleuret dryly observes, calling such a generator a <strong>diffusion model</strong> is actually a slight terminological inversion: in physics and probability, <em>diffusion</em> is the forward thermal process that mixes and destroys structure into uniform randomness; the neural network itself learns the <strong>reverse anti-diffusion (denoising) process</strong>!
+        </p>
+
+        <h3 id="forward-diffusion">The Analytical Forward Degradation Process</h3>
+        <p>
+          The core conceptual move of Ho et al. [2020] (<em>Denoising Diffusion Probabilistic Models</em>, DDPM) is to build a bridge between two distributions: at one end sits the <strong>complex, unknown data density <math><mrow><mi>p</mi><mo>(</mo><msub><mi>x</mi><mn>0</mn></msub><mo>)</mo></mrow></math></strong> (which we only access empirically via training images, normalized to have <strong>mean <math><mn>0</mn></math> and variance <math><mn>1</mn></math></strong>); at the other end sits a <strong>simple, analytically known prior <math><mrow><mi>p</mi><mo>(</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo><mo>≈</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math></strong> from which any computer can draw independent Gaussian numbers trivially.
+        </p>
+        <p>
+          Given a fixed step horizon <math><mi>T</mi></math> (typically <math><mrow><mi>T</mi><mo>=</mo><mn>1,000</mn></mrow></math>), the forward diffusion process defines a Markov chain over sequences of <math><mrow><mi>T</mi><mo>+</mo><mn>1</mn></mrow></math> images <math><mrow><mo>(</mo><msub><mi>x</mi><mn>0</mn></msub><mo>,</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo></mrow></math> with zero learnable parameters:
+        </p>
+        <ol>
+          <li>Draw a clean image <math><msub><mi>x</mi><mn>0</mn></msub></math> uniformly from the normalized dataset (<math><mrow><mi>𝔼</mi><mo>[</mo><msub><mi>x</mi><mn>0</mn></msub><mo>]</mo><mo>=</mo><mn>0</mn></mrow></math>, <math><mrow><mi>Var</mi><mo>(</mo><msub><mi>x</mi><mn>0</mn></msub><mo>)</mo><mo>=</mo><mn>1</mn></mrow></math>).</li>
+          <li>For <math><mrow><mi>t</mi><mo>=</mo><mn>0</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>T</mi><mo>−</mo><mn>1</mn></mrow></math>, sequentially sample <math><mrow><msub><mi>x</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>∼</mo><mi>p</mi><mo>(</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>∣</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math> by <strong>adding a small amount of white Gaussian noise and re-normalizing the variance back to <math><mn>1</mn></math></strong>.</li>
+        </ol>
+
+        <div class="callout callout--sharpen">
+          <p class="callout__title">Widening the Math: Variance-Preserving Noise Injection &amp; Exponential Signal Decay</p>
+          <p>
+            Why re-normalize variance at every step? If we simply added raw white noise <math><mrow><msub><mi>x</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>x</mi><mi>t</mi></msub><mo>+</mo><msqrt><msub><mi>β</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub></msqrt><mspace width="0.14em"></mspace><msub><mi>ϵ</mi><mi>t</mi></msub></mrow></math> with <math><mrow><msub><mi>ϵ</mi><mi>t</mi></msub><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math>, the variance would grow unboundedly with <math><mi>T</mi></math>. Instead, scaling <math><msub><mi>x</mi><mi>t</mi></msub></math> down by <math><msqrt><mrow><mn>1</mn><mo>−</mo><msub><mi>β</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow></msqrt></math> for a small noise rate <math><mrow><mn>0</mn><mo>&lt;</mo><msub><mi>β</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>≪</mo><mn>1</mn></mrow></math>:
+          </p>
+          <math display="block">
+            <mrow>
+              <msub><mi>x</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub>
+              <mo>=</mo>
+              <msqrt><mrow><mn>1</mn><mo>−</mo><msub><mi>β</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow></msqrt><mspace width="0.16em"></mspace><msub><mi>x</mi><mi>t</mi></msub>
+              <mo>+</mo>
+              <msqrt><msub><mi>β</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub></msqrt><mspace width="0.16em"></mspace><msub><mi>ϵ</mi><mi>t</mi></msub>
+              <mtext>,</mtext>
+              <mspace width="1.2em"></mspace>
+              <msub><mi>ϵ</mi><mi>t</mi></msub><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo>
+            </mrow>
+          </math>
+          <p>
+            keeps unit variance invariant at every step, since <math><mrow><mo>(</mo><mn>1</mn><mo>−</mo><msub><mi>β</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>)</mo><mo>·</mo><mn>1</mn><mo>+</mo><msub><mi>β</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>·</mo><mn>1</mn><mo>=</mo><mn>1</mn></mrow></math>! Even better, because sums of independent Gaussians remain Gaussian, unrolling the recursion from <math><msub><mi>x</mi><mn>0</mn></msub></math> with <math><mrow><msub><mover><mi>α</mi><mo>¯</mo></mover><mi>t</mi></msub><mo>=</mo><msubsup><mo>∏</mo><mrow><mi>s</mi><mo>=</mo><mn>1</mn></mrow><mi>t</mi></msubsup><mo>(</mo><mn>1</mn><mo>−</mo><msub><mi>β</mi><mi>s</mi></msub><mo>)</mo></mrow></math> yields a closed-form shortcut to any time step <math><mi>t</mi></math>:
+          </p>
+          <math display="block">
+            <mrow>
+              <msub><mi>x</mi><mi>t</mi></msub>
+              <mo>=</mo>
+              <msqrt><msub><mover><mi>α</mi><mo>¯</mo></mover><mi>t</mi></msub></msqrt><mspace width="0.16em"></mspace><msub><mi>x</mi><mn>0</mn></msub>
+              <mo>+</mo>
+              <msqrt><mrow><mn>1</mn><mo>−</mo><msub><mover><mi>α</mi><mo>¯</mo></mover><mi>t</mi></msub></mrow></msqrt><mspace width="0.16em"></mspace><mover><mi>ϵ</mi><mo>¯</mo></mover>
+              <mtext>,</mtext>
+              <mspace width="1.2em"></mspace>
+              <mover><mi>ϵ</mi><mo>¯</mo></mover><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo>
+              <mtext>.</mtext>
+            </mrow>
+          </math>
+          <p>
+            Notice two immediate consequences: (1) <math><msub><mover><mi>α</mi><mo>¯</mo></mover><mi>t</mi></msub></math> decays <strong>exponentially</strong> to <math><mn>0</mn></math> with <math><mi>t</mi></math>, erasing every trace of <math><msub><mi>x</mi><mn>0</mn></msub></math> so that <math><mrow><mi>p</mi><mo>(</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo><mo>→</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math> regardless of how intricate <math><mrow><mi>p</mi><mo>(</mo><msub><mi>x</mi><mn>0</mn></msub><mo>)</mo></mrow></math> was; and (2) during training, we can jump from <math><msub><mi>x</mi><mn>0</mn></msub></math> directly to <math><mrow><mo>(</mo><msub><mi>x</mi><mrow><msub><mi>t</mi><mi>n</mi></msub><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><msub><mi>x</mi><msub><mi>t</mi><mi>n</mi></msub></msub><mo>)</mo></mrow></math> in <math><mrow><mi>O</mi><mo>(</mo><mn>1</mn><mo>)</mo></mrow></math> operations without unrolling <math><msub><mi>t</mi><mi>n</mi></msub></math> sequential steps!
+          </p>
+        </div>
+
+        <h3 id="reverse-denoising">Learning the Reverse Denoiser via a Variational Bound</h3>
+        <p>
+          Having analytically destroyed structure from <math><mrow><mi>t</mi><mo>=</mo><mn>0</mn><mo>→</mo><mi>T</mi></mrow></math>, synthesis requires running the film backward. We introduce a deep neural network denoiser <math><mi>f</mi></math>—typically a multi-scale convolutional U-Net combining residual blocks (§5.2), resolution-preserving skip connections (§4.7, §6.4), spatial attention layers (§4.8), and a positional/sinusoidal encoding of the step index <math><mi>t</mi></math>—designed to approximate and sample from the one-step reverse transition density:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>f</mi><mo>(</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>;</mo><mi>w</mi><mo>)</mo>
+            <mo>≃</mo>
+            <mi>p</mi><mo>(</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>∣</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo>
+            <mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Why is matching single-step reverse conditionals sufficient when we never explicitly normalize a global density over <math><msub><mi>x</mi><mn>0</mn></msub></math>? By introducing the forward trajectory <math><mrow><msub><mi>x</mi><mrow><mn>1</mn><mo>:</mo><mi>T</mi></mrow></msub></mrow></math> as latent variables and applying Jensen's inequality to <math><mrow><mi>log</mi><mo>∫</mo><msub><mi>f</mi><mi>w</mi></msub><mo>(</mo><msub><mi>x</mi><mrow><mn>0</mn><mo>:</mo><mi>T</mi></mrow></msub><mo>)</mo><mspace width="0.14em"></mspace><mi>d</mi><msub><mi>x</mi><mrow><mn>1</mn><mo>:</mo><mi>T</mi></mrow></msub></mrow></math>, one obtains a <strong>variational bound</strong> (the Evidence Lower Bound, or ELBO) that decomposes into a sum of per-step divergences between the forward posteriors and the learned reverse transitions. This bound guarantees mathematically that if each one-step reverse model <math><mrow><mi>f</mi><mo>(</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> is accurate, drawing pure white noise <math><mrow><msub><mi>x</mi><mi>T</mi></msub><mo>∼</mo><mi>p</mi><mo>(</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo></mrow></math> and iterating <math><mi>T</mi></math> reverse steps produces a sample <math><msub><mi>x</mi><mn>0</mn></msub></math> distributed according to the true data density <math><mrow><mi>p</mi><mo>(</mo><msub><mi>x</mi><mn>0</mn></msub><mo>)</mo></mrow></math>.
+        </p>
+        <p>
+          Training <math><mi>f</mi></math> therefore reduces to generating a large collection of noisy trajectories <math><mrow><msubsup><mi>x</mi><mn>0</mn><mrow><mo>(</mo><mi>n</mi><mo>)</mo></mrow></msubsup><mo>,</mo><mo>…</mo><mo>,</mo><msubsup><mi>x</mi><mi>T</mi><mrow><mo>(</mo><mi>n</mi><mo>)</mo></mrow></msubsup></mrow></math>, sampling a random time index <math><mrow><msub><mi>t</mi><mi>n</mi></msub><mo>∈</mo><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>T</mi><mo>}</mo></mrow></math> for each training example, and maximizing the log-likelihood of the observed reverse transition via stochastic gradient descent:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <munder><mo>∑</mo><mi>n</mi></munder>
+            <mi>log</mi><mspace width="0.14em"></mspace>
+            <mi>f</mi>
+            <mrow>
+              <mo>(</mo>
+              <msubsup><mi>x</mi><mrow><msub><mi>t</mi><mi>n</mi></msub><mo>−</mo><mn>1</mn></mrow><mrow><mo>(</mo><mi>n</mi><mo>)</mo></mrow></msubsup>
+              <mo>,</mo>
+              <msubsup><mi>x</mi><msub><mi>t</mi><mi>n</mi></msub><mrow><mo>(</mo><mi>n</mi><mo>)</mo></mrow></msubsup>
+              <mo>,</mo>
+              <msub><mi>t</mi><mi>n</mi></msub>
+              <mo>;</mo>
+              <mi>w</mi>
+              <mo>)</mo>
+            </mrow>
+            <mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Crucially, a classic result of diffusion theory shows that when each forward Gaussian step <math><msub><mi>β</mi><mi>t</mi></msub></math> is sufficiently small, <strong>the true reverse conditional <math><mrow><mi>p</mi><mo>(</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>∣</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math> is itself approximately Gaussian</strong>! Ho et al. [2020] exploit this property to parameterize each reverse step (Fleuret's Equation 7.1) simply as a learned drift vector <math><mrow><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> added to <math><msub><mi>x</mi><mi>t</mi></msub></math>, plus analytical Gaussian noise of standard deviation <math><msub><mi>σ</mi><mi>t</mi></msub></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>∣</mo><msub><mi>x</mi><mi>t</mi></msub>
+            <mo>∼</mo>
+            <mi>𝒩</mi>
+            <mrow>
+              <mo>(</mo>
+              <msub><mi>x</mi><mi>t</mi></msub><mo>+</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>;</mo><mi>w</mi><mo>)</mo>
+              <mo>;</mo>
+              <mspace width="0.22em"></mspace>
+              <msub><mi>σ</mi><mi>t</mi></msub>
+              <mo>)</mo>
+            </mrow>
+            <mtext>,</mtext>
+            <mspace width="2em"></mspace>
+            <mtext>(7.1)</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          where <math><msub><mi>σ</mi><mi>t</mi></msub></math> is fixed analytically by the forward noise schedule (and because the logarithm of a Gaussian density is quadratic, maximizing <math><mrow><mo>∑</mo><mi>log</mi><mi>f</mi></mrow></math> simplifies cleanly during training to a mean-squared-error loss predicting the injected noise!).
+        </p>
+
+        <figure class="figure-card" aria-label="Figure 7.2 schematic: Progressive coarse-to-fine image synthesis with denoising diffusion">
+          <svg viewBox="0 0 760 255" role="img" aria-label="Diagram of forward noise degradation and iterative reverse denoising from white noise x_T to crisp image x_0">
+            <defs>
+              <marker id="arr-fwd" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" opacity="0.55"></path>
+              </marker>
+              <marker id="arr-rev" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"></path>
+              </marker>
+              <pattern id="noise-hi" width="8" height="8" patternUnits="userSpaceOnUse">
+                <rect width="4" height="4" fill="var(--text-muted)" opacity="0.38"></rect>
+                <rect x="4" y="0" width="4" height="4" fill="var(--accent)" opacity="0.22"></rect>
+                <rect x="0" y="4" width="4" height="4" fill="var(--accent-warm)" opacity="0.24"></rect>
+                <rect x="4" y="4" width="4" height="4" fill="var(--bg-canvas)" opacity="0.5"></rect>
+              </pattern>
+              <pattern id="noise-mid" width="8" height="8" patternUnits="userSpaceOnUse">
+                <rect width="4" height="4" fill="var(--text-muted)" opacity="0.18"></rect>
+                <rect x="4" y="4" width="4" height="4" fill="var(--accent)" opacity="0.12"></rect>
+              </pattern>
+            </defs>
+
+            <!-- Top Label: Reverse Synthesis Direction (Left to Right: x_T -> x_0, matching Fleuret Fig 7.2 progression) -->
+            <text x="380" y="20" text-anchor="middle" font-family="var(--font-sans)" font-size="12" font-weight="700" fill="var(--accent)">
+              Iterative Reverse Synthesis:  x_t−1 | x_t ∼ 𝒩(x_t + f(x_t, t; w), σ_t)   [Eq. 7.1]
+            </text>
+
+            <!-- Stage 1: x_T (Pure White Noise) -->
+            <g transform="translate(26, 40)">
+              <rect width="104" height="104" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.5"></rect>
+              <rect x="6" y="6" width="92" height="92" rx="5" fill="url(#noise-hi)"></rect>
+              <circle cx="34" cy="36" r="11" fill="var(--text-muted)" opacity="0.2"></circle>
+              <circle cx="70" cy="64" r="14" fill="var(--accent)" opacity="0.16"></circle>
+              <text x="52" y="124" text-anchor="middle" font-family="var(--font-mono)" font-size="12" font-weight="700" fill="var(--text-primary)">x_T ∼ 𝒩(0, I)</text>
+              <text x="52" y="140" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-muted)">Pure white noise</text>
+            </g>
+
+            <!-- Stage 2: x_{0.7T} (Chance blobs break symmetry) -->
+            <g transform="translate(177, 40)">
+              <rect width="104" height="104" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.5"></rect>
+              <rect x="6" y="6" width="92" height="46" rx="4" fill="var(--accent-soft)" opacity="0.55"></rect>
+              <rect x="6" y="52" width="92" height="46" rx="4" fill="var(--accent-green-soft)" opacity="0.55"></rect>
+              <ellipse cx="52" cy="58" rx="26" ry="22" fill="var(--accent-green)" opacity="0.32"></ellipse>
+              <rect x="6" y="6" width="92" height="92" rx="5" fill="url(#noise-hi)" opacity="0.65"></rect>
+              <text x="52" y="124" text-anchor="middle" font-family="var(--font-mono)" font-size="12" font-weight="700" fill="var(--text-primary)">x_{0.7T}</text>
+              <text x="52" y="140" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-muted)">Coarse color blobs</text>
+            </g>
+
+            <!-- Stage 3: x_{0.4T} (Global object silhouette commits) -->
+            <g transform="translate(328, 40)">
+              <rect width="104" height="104" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.5"></rect>
+              <rect x="6" y="6" width="92" height="50" rx="4" fill="var(--accent-soft)" opacity="0.75"></rect>
+              <rect x="6" y="54" width="92" height="44" rx="4" fill="var(--accent-green-soft)" opacity="0.8"></rect>
+              <ellipse cx="52" cy="62" rx="24" ry="18" fill="var(--accent-green)" opacity="0.62"></ellipse>
+              <circle cx="42" cy="45" r="7" fill="var(--accent-green)" opacity="0.62"></circle>
+              <circle cx="62" cy="45" r="7" fill="var(--accent-green)" opacity="0.62"></circle>
+              <rect x="6" y="6" width="92" height="92" rx="5" fill="url(#noise-mid)"></rect>
+              <text x="52" y="124" text-anchor="middle" font-family="var(--font-mono)" font-size="12" font-weight="700" fill="var(--text-primary)">x_{0.4T}</text>
+              <text x="52" y="140" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-muted)">Silhouette &amp; pose</text>
+            </g>
+
+            <!-- Stage 4: x_{0.15T} (Mid-scale parts & edges) -->
+            <g transform="translate(479, 40)">
+              <rect width="104" height="104" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.5"></rect>
+              <rect x="6" y="6" width="92" height="52" rx="4" fill="var(--accent-soft)" opacity="0.9"></rect>
+              <rect x="6" y="56" width="92" height="42" rx="4" fill="var(--accent-green-soft)"></rect>
+              <ellipse cx="52" cy="64" rx="23" ry="17" fill="var(--accent-green)" opacity="0.85"></ellipse>
+              <circle cx="41" cy="45" r="6.5" fill="var(--accent-green)" opacity="0.88"></circle>
+              <circle cx="63" cy="45" r="6.5" fill="var(--accent-green)" opacity="0.88"></circle>
+              <circle cx="41" cy="44" r="2.2" fill="var(--bg-elevated)"></circle>
+              <circle cx="63" cy="44" r="2.2" fill="var(--bg-elevated)"></circle>
+              <rect x="6" y="6" width="92" height="92" rx="5" fill="url(#noise-mid)" opacity="0.45"></rect>
+              <text x="52" y="124" text-anchor="middle" font-family="var(--font-mono)" font-size="12" font-weight="700" fill="var(--text-primary)">x_{0.15T}</text>
+              <text x="52" y="140" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-muted)">Sharp limbs &amp; eyes</text>
+            </g>
+
+            <!-- Stage 5: x_0 (Crisp final image) -->
+            <g transform="translate(630, 40)">
+              <rect width="104" height="104" rx="8" fill="var(--bg-elevated)" stroke="var(--accent)" stroke-width="2"></rect>
+              <rect x="6" y="6" width="92" height="52" rx="4" fill="var(--accent-soft)"></rect>
+              <rect x="6" y="56" width="92" height="42" rx="4" fill="var(--accent-green-soft)"></rect>
+              <!-- Crisp stylized frog motif (homage to col 5 of Fleuret Fig. 7.2) -->
+              <path d="M 28 74 Q 22 82 34 83 L 43 79" stroke="var(--accent-green)" stroke-width="4" fill="none" stroke-linecap="round"></path>
+              <path d="M 76 74 Q 82 82 70 83 L 61 79" stroke="var(--accent-green)" stroke-width="4" fill="none" stroke-linecap="round"></path>
+              <ellipse cx="52" cy="64" rx="23" ry="17" fill="var(--accent-green)"></ellipse>
+              <ellipse cx="52" cy="69" rx="14" ry="8" fill="var(--bg-elevated)" opacity="0.65"></ellipse>
+              <circle cx="41" cy="45" r="7" fill="var(--accent-green)"></circle>
+              <circle cx="63" cy="45" r="7" fill="var(--accent-green)"></circle>
+              <circle cx="41" cy="44" r="3" fill="var(--bg-elevated)"></circle>
+              <circle cx="63" cy="44" r="3" fill="var(--bg-elevated)"></circle>
+              <circle cx="41.5" cy="44" r="1.4" fill="var(--text-primary)"></circle>
+              <circle cx="63.5" cy="44" r="1.4" fill="var(--text-primary)"></circle>
+              <path d="M 43 57 Q 52 62 61 57" stroke="var(--bg-elevated)" stroke-width="1.8" fill="none" stroke-linecap="round"></path>
+              <text x="52" y="124" text-anchor="middle" font-family="var(--font-mono)" font-size="12" font-weight="700" fill="var(--accent)">x_0 ∼ p(x_0)</text>
+              <text x="52" y="140" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-muted)">Crisp natural sample</text>
+            </g>
+
+            <!-- Reverse Arrows (Blue, Left -> Right) -->
+            <g stroke="var(--accent)" stroke-width="2.2" fill="none">
+              <line x1="136" y1="82" x2="170" y2="82" marker-end="url(#arr-rev)"></line>
+              <line x1="287" y1="82" x2="321" y2="82" marker-end="url(#arr-rev)"></line>
+              <line x1="438" y1="82" x2="472" y2="82" marker-end="url(#arr-rev)"></line>
+              <line x1="589" y1="82" x2="623" y2="82" marker-end="url(#arr-rev)"></line>
+            </g>
+
+            <!-- Forward Degradation Arrows (Muted dashed, Right -> Left underneath) -->
+            <g color="var(--text-muted)" stroke="currentColor" stroke-width="1.4" stroke-dasharray="4 3" fill="none">
+              <path d="M 630 205 L 132 205" marker-end="url(#arr-fwd)"></path>
+            </g>
+            <text x="380" y="226" text-anchor="middle" font-family="var(--font-sans)" font-size="11.5" fill="var(--text-secondary)">
+              Analytical Forward Degradation (Training):  x_{t+1} ∼ p(x_{t+1} | x_t)  adds Gaussian noise &amp; re-normalizes variance to 1
+            </text>
+          </svg>
+          <figcaption>
+            <strong>Figure 7.2 (concept after Ho et al. [2020], Fleuret p. 146):</strong> Starting from pure white noise <math><mrow><msub><mi>x</mi><mi>T</mi></msub><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math>, iterative reverse sampling <math><mrow><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>∣</mo><msub><mi>x</mi><mi>t</mi></msub><mo>∼</mo><mi>𝒩</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>+</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>;</mo><mi>w</mi><mo>)</mo><mo>,</mo><msub><mi>σ</mi><mi>t</mi></msub><mo>)</mo></mrow></math> first amplifies chance low-frequency fluctuations into a coherent global layout, then progressively resolves object boundaries and crisp fine-scale details down to <math><msub><mi>x</mi><mn>0</mn></msub></math>.
+          </figcaption>
+        </figure>
+
+        <h3>Why Iterative Stochastic Steps Escape §6.1's Blurry-Average Trap</h3>
+        <p>
+          Pause to resolve an apparent paradox! In §6.1 (<em>Image denoising</em>), we saw that training a denoising autoencoder with MSE to map a heavily corrupted image <math><mover><mi>X</mi><mo>˜</mo></mover></math> back to clean <math><mi>X</mi></math> converges to the conditional expectation <math><mrow><mi>𝔼</mi><mo>[</mo><mi>X</mi><mo>∣</mo><mover><mi>X</mi><mo>˜</mo></mover><mo>]</mo></mrow></math>—which produces an <strong>unrealistic, blurry average</strong> whenever <math><mover><mi>X</mi><mo>˜</mo></mover></math> does not uniquely determine <math><mi>X</mi></math>. At <math><mrow><mi>t</mi><mo>=</mo><mi>T</mi></mrow></math>, <math><msub><mi>x</mi><mi>T</mi></msub></math> is pure white noise containing <em>zero</em> information about <math><msub><mi>x</mi><mn>0</mn></msub></math>: a single-step MSE predictor <math><mrow><mi>𝔼</mi><mo>[</mo><msub><mi>X</mi><mn>0</mn></msub><mo>∣</mo><msub><mi>X</mi><mi>T</mi></msub><mo>]</mo></mrow></math> would output the exact same muddy gray dataset average every single time! How does Equation 7.1 escape this?
+        </p>
+        <p>
+          Fleuret summarizes the mechanism with striking physical clarity: <em>"In practice, such a model initially hallucinates structures by pure luck in the random noise, and then gradually builds more elements that emerge from the noise by reinforcing the most likely continuation of the image obtained thus far."</em>
+        </p>
+        <p>
+          Geometrically, the drift vector <math><mrow><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> points uphill along the <strong>score</strong> <math><mrow><msub><mo>∇</mo><msub><mi>x</mi><mi>t</mi></msub></msub><mi>log</mi><msub><mi>p</mi><mi>t</mi></msub><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math> of the noise-smoothed data density:
+        </p>
+        <ol>
+          <li><strong>Symmetry breaking at large <math><mi>t</mi></math>:</strong> Random clusters of brighter or greener pixels inside the initial draw <math><msub><mi>x</mi><mi>T</mi></msub></math> (plus the fresh Gaussian kicks <math><msub><mi>σ</mi><mi>t</mi></msub></math> injected at each step) nudge the state slightly off the dead-center symmetry ridge between competing modes—say, slightly closer to "frog on grass" than "red airplane in sky."</li>
+          <li><strong>Progressive mode commitment as <math><mrow><mi>t</mi><mo>→</mo><mn>0</mn></mrow></math>:</strong> Instead of jumping all the way to <math><mrow><mi>t</mi><mo>=</mo><mn>0</mn></mrow></math>, Equation 7.1 takes a tiny step to <math><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></math> and <em>re-evaluates the network</em> on that newly committed canvas. Once low-frequency spatial frequencies settle (the coarse silhouette in the middle rows of Figure 7.2), the conditional distribution <math><mrow><mi>p</mi><mo>(</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>∣</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math> at smaller noise scales becomes sharper and increasingly unimodal locally, letting final steps paint crisp textures without ever averaging incompatible worlds!</li>
+        </ol>
+        <p>
+          Test this exact geometric contrast yourself in the 2D laboratory below—especially the toggle comparing iterative reverse diffusion against §6.1's single-step conditional expectation <math><mrow><mi>𝔼</mi><mo>[</mo><msub><mi>x</mi><mn>0</mn></msub><mo>∣</mo><msub><mi>x</mi><mi>T</mi></msub><mo>]</mo></mrow></math>:
+        </p>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 2: 2D DENOISING DIFFUSION TRAJECTORY LAB -->
+        <section class="sandbox" id="diffusion-lab" aria-label="Interactive 2D Denoising Diffusion Trajectory Lab">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: 2D Forward Diffusion &amp; Reverse Denoising</h3>
+            <span class="sandbox__hint">250 particles normalized to mean <math><mn>0</mn></math>, variance <math><mn>1</mn></math> (<math><mrow><mi>T</mi><mo>=</mo><mn>50</mn></mrow></math> steps)</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Manifold and mode controls">
+            <button type="button" class="preset-btn" data-manifold="arcs" aria-pressed="true">Manifold: Twin Opposing Arcs</button>
+            <button type="button" class="preset-btn" data-manifold="ring" aria-pressed="false">Manifold: 3-Mode Ring</button>
+            <button type="button" class="preset-btn" id="btn-mse-compare" aria-pressed="false">Compare §6.1 Single-Step E[x₀ | x_T]</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="diffusion-canvas" class="sandbox__canvas" style="cursor: default;"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Diffusion Step (<math><mi>t</mi></math>)</span>
+              <span class="metric-box__value" id="met-diff-step">t = 0 / 50 (Clean)</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Signal Weight (<math><msqrt><msub><mover><mi>α</mi><mo>¯</mo></mover><mi>t</mi></msub></msqrt></math>)</span>
+              <span class="metric-box__value" id="met-signal-weight">1.000</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Cloud Variance</span>
+              <span class="metric-box__value" id="met-emp-var">1.00</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Mean Manifold Error</span>
+              <span class="metric-box__value" id="met-manifold-dist">0.000</span>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 0.45rem; margin-block-end: 0.65rem;">
+            <button type="button" class="preset-btn" id="btn-diff-forward">▶ Forward Diffuse (0 → T)</button>
+            <button type="button" class="preset-btn" id="btn-diff-reverse">◀ Reverse Denoise (T → 0)</button>
+            <button type="button" class="preset-btn" id="btn-diff-step-back">−1 Step (t → t−1)</button>
+            <button type="button" class="preset-btn" id="btn-diff-reset">Reset Clean (t = 0)</button>
+          </div>
+
+          <div class="sandbox__legend">
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent); height: 0.45rem; width: 0.45rem; border-radius: 50%;"></span> Active particles <math><msub><mi>x</mi><mi>t</mi></msub></math></span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-green);"></span> Tracked reverse trajectories</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--border-strong);"></span> True data manifold &amp; <math><mrow><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math> contours</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-warm); height: 0.45rem; width: 0.45rem; border-radius: 50%;"></span> §6.1 Single-step <math><mrow><mi>𝔼</mi><mo>[</mo><msub><mi>x</mi><mn>0</mn></msub><mo>∣</mo><msub><mi>x</mi><mi>T</mi></msub><mo>]</mo></mrow></math> collapse</span>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Reverse Stochasticity (<math><msub><mi>σ</mi><mi>t</mi></msub></math> scale multiplier)</span>
+                <span class="control-group__val" id="val-stoch">1.00× (DDPM)</span>
+              </span>
+              <input type="range" id="ctrl-stoch" min="0.00" max="1.20" step="0.10" value="1.00">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Simulation Playback Speed</span>
+                <span class="control-group__val" id="val-speed">1.0×</span>
+              </span>
+              <input type="range" id="ctrl-speed" min="0.5" max="2.5" step="0.5" value="1.0">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h3 id="text-conditioned">Text-Conditioned Image Synthesis &amp; CLIP Guidance</h3>
+        <p>
+          Sampling random natural photographs from <math><mrow><mi>p</mi><mo>(</mo><msub><mi>x</mi><mn>0</mn></msub><mo>)</mo></mrow></math> is impressive, but creative applications demand <strong>conditional synthesis</strong>: generating an image <math><msub><mi>x</mi><mn>0</mn></msub></math> that faithfully depicts an arbitrary user text prompt <math><mi>c</mi></math> (such as <code>"a watercolor painting of an astronaut riding a horse"</code>).
+        </p>
+        <p>
+          Because Equation 7.1 builds the image through hundreds of incremental Gaussian steps, steering the trajectory toward a text description turns out to be remarkably clean. For instance, Nichol et al. [2021] (<em>GLIDE</em>) bias the mean of Equation 7.1 at each denoising step by adding a term proportional to the gradient of the <strong>CLIP text-image matching score</strong> (§6.6) with respect to the current noisy image <math><msub><mi>x</mi><mi>t</mi></msub></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>∣</mo><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>c</mi><mo>)</mo>
+            <mo>∼</mo>>
+            <mi>𝒩</mi>
+            <mrow>
+              <mo>(</mo>
+              <msub><mi>x</mi><mi>t</mi></msub>
+              <mo>+</mo>
+              <mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>;</mo><mi>w</mi><mo>)</mo>
+              <mo>+</mo>
+              <mi>s</mi><mspace width="0.14em"></mspace><msubsup><mi>σ</mi><mi>t</mi><mn>2</mn></msubsup>
+              <msub><mo>∇</mo><msub><mi>x</mi><mi>t</mi></msub></msub>
+              <mrow>
+                <mo>(</mo>
+                <msub><mi>f</mi><mtext>CLIP</mtext></msub><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>)</mo><mo>·</mo><msub><mi>g</mi><mtext>CLIP</mtext></msub><mo>(</mo><mi>c</mi><mo>)</mo>
+                <mo>)</mo>
+              </mrow>
+              <mo>;</mo>
+              <mspace width="0.22em"></mspace>
+              <msub><mi>σ</mi><mi>t</mi></msub>
+              <mo>)</mo>
+            </mrow>
+            <mtext>,</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          where <math><mrow><msub><mi>f</mi><mtext>CLIP</mtext></msub><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>)</mo><mo>·</mo><msub><mi>g</mi><mtext>CLIP</mtext></msub><mo>(</mo><mi>c</mi><mo>)</mo></mrow></math> measures cosine alignment between a noise-aware CLIP image encoder and text encoder, and <math><mrow><mi>s</mi><mo>&gt;</mo><mn>0</mn></mrow></math> is a guidance scale.
+        </p>
+
+        <div class="callout callout--modern">
+          <p class="callout__title">Connecting the Dots: Bayes' Rule in Score Space &amp; Classifier-Free Guidance</p>
+          <p>
+            Why does simply <em>adding</em> a CLIP gradient to the denoising mean sample from the conditional distribution <math><mrow><mi>p</mi><mo>(</mo><mi>x</mi><mo>∣</mo><mi>c</mi><mo>)</mo></mrow></math>? By Bayes' rule, <math><mrow><mi>p</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>∣</mo><mi>c</mi><mo>)</mo><mo>=</mo><mi>p</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo><mspace width="0.14em"></mspace><mi>p</mi><mo>(</mo><mi>c</mi><mo>∣</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo><mo>/</mo><mi>p</mi><mo>(</mo><mi>c</mi><mo>)</mo></mrow></math>. Taking the gradient of the logarithm with respect to <math><msub><mi>x</mi><mi>t</mi></msub></math> makes the intractable normalizing constant <math><mrow><mi>log</mi><mi>p</mi><mo>(</mo><mi>c</mi><mo>)</mo></mrow></math> vanish completely:
+          </p>
+          <math display="block">
+            <mrow>
+              <msub><mo>∇</mo><msub><mi>x</mi><mi>t</mi></msub></msub><mi>log</mi><mi>p</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>∣</mo><mi>c</mi><mo>)</mo>
+              <mo>=</mo>
+              <munder>
+                <munder>
+                  <mrow><msub><mo>∇</mo><msub><mi>x</mi><mi>t</mi></msub></msub><mi>log</mi><mi>p</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow>
+                  <mo>⏟</mo>
+                </munder>
+                <mtext>natural image prior (f)</mtext>
+              </munder>
+              <mo>+</mo>
+              <munder>
+                <munder>
+                  <mrow><msub><mo>∇</mo><msub><mi>x</mi><mi>t</mi></msub></msub><mi>log</mi><mi>p</mi><mo>(</mo><mi>c</mi><mo>∣</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow>
+                  <mo>⏟</mo>
+                </munder>
+                <mtext>text alignment bias</mtext>
+              </munder>
+              <mtext>.</mtext>
+            </mrow>
+          </math>
+          <p>
+            Modern text-to-image systems (including GLIDE's second variant, DALL·E 2, Imagen, and Stable Diffusion) push this one step further with <strong>Classifier-Free Guidance (CFG)</strong>: the denoiser <math><mrow><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>,</mo><mi>c</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> attends directly to text embeddings via cross-attention blocks (§5.3), occasionally training with an empty prompt <math><mrow><mi>c</mi><mo>=</mo><mi>∅</mi></mrow></math>. At sampling time, extrapolating <math><mrow><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>,</mo><mi>∅</mi><mo>)</mo><mo>+</mo><mi>γ</mi><mo>[</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>,</mo><mi>c</mi><mo>)</mo><mo>−</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>,</mo><mi>∅</mi><mo>)</mo><mo>]</mo></mrow></math> with <math><mrow><mi>γ</mi><mo>&gt;</mo><mn>1</mn></mrow></math> synthesizes the implicit <math><mrow><msub><mo>∇</mo><msub><mi>x</mi><mi>t</mi></msub></msub><mi>log</mi><mi>p</mi><mo>(</mo><mi>c</mi><mo>∣</mo><msub><mi>x</mi><mi>t</mi></msub><mo>)</mo></mrow></math> direction internally without needing an external noisy CLIP model—playing a role directly analogous to lowering temperature <math><mi>τ</mi></math> in §7.1!
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="checkpoints">Quick Intuition Checkpoints</h2>
+
+        <details class="qa-card">
+          <summary>1. In Figure 7.1, a frozen 120M GPT classifies sentiment and academic topics from 3 examples in its prompt with zero gradient steps. Where is the "learned" task state stored during inference?</summary>
+          <p>
+            Inside the transient <strong>query-key-value activations (<math><mrow><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi></mrow></math>)</strong> across the causal self-attention layers! Pre-training wires static projection matrices <math><mrow><msup><mi>W</mi><mtext>Q</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>K</mtext></msup><mo>,</mo><msup><mi>W</mi><mtext>V</mtext></msup></mrow></math> capable of associative context lookup. At inference time, the prompt's demonstration pairs populate the <math><mrow><mi>K</mi><mo>,</mo><mi>V</mi></mrow></math> cache, allowing attention heads at the final <code>"O:"</code> token to match the query input's features against earlier examples and route the right class tokens into the residual stream without touching <math><mi>w</mi></math>.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>2. Why does pre-training an LLM on trillions of web tokens fail to produce a reliable interactive assistant on its own, and why does RLHF [Ouyang et al., 2022] train a separate Reward Network?</summary>
+          <p>
+            Web pre-training models the marginal continuation of novels, forum arguments, and exam sheets rather than helpful user-assistant dialogs. Supervised fine-tuning (SFT) on human-written replies establishes the assistant format, while training a scalar <strong>reward network</strong> on human preference rankings leverages the fact that humans judge relative quality far faster and more consistently than they author optimal prose from scratch—providing a dense reward signal to optimize the LLM's own generated responses via Reinforcement Learning.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>3. Why does a single-step MSE denoiser (§6.1) output a featureless gray blur when given white noise <math><msub><mi>x</mi><mi>T</mi></msub></math>, whereas a diffusion model (§7.2) starting from the exact same <math><msub><mi>x</mi><mi>T</mi></msub></math> generates a sharp photograph?</summary>
+          <p>
+            Because <math><msub><mi>x</mi><mi>T</mi></msub></math> is independent of <math><msub><mi>x</mi><mn>0</mn></msub></math>, the single-step MSE optimum <math><mrow><mi>𝔼</mi><mo>[</mo><msub><mi>X</mi><mn>0</mn></msub><mo>∣</mo><msub><mi>X</mi><mi>T</mi></msub><mo>]</mo></mrow></math> averages over every possible image in the dataset at once, collapsing onto the empty centroid between modes. Equation 7.1 instead takes hundreds of small stochastic steps <math><mrow><mi>𝒩</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>+</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>t</mi></msub><mo>,</mo><mi>t</mi><mo>;</mo><mi>w</mi><mo>)</mo><mo>,</mo><msub><mi>σ</mi><mi>t</mi></msub><mo>)</mo></mrow></math>: random fluctuations at high <math><mi>t</mi></math> break symmetry toward one coarse layout, and re-evaluating <math><mi>f</mi></math> at decreasing noise scales locks onto a single coherent mode down to fine pixel detail.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>4. In Ho et al. [2020], why is the variance re-normalized to <math><mn>1</mn></math> during forward noise injection, and how did Nichol et al. [2021] steer reverse diffusion with CLIP?</summary>
+          <p>
+            Scaling by <math><msqrt><mrow><mn>1</mn><mo>−</mo><msub><mi>β</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow></msqrt></math> at each forward step prevents activation variance from exploding while causing the weight on <math><msub><mi>x</mi><mn>0</mn></msub></math> to decay exponentially to zero, guaranteeing a stationary, easily sampled <math><mrow><mi>𝒩</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>I</mi><mo>)</mo></mrow></math> endpoint at <math><mrow><mi>t</mi><mo>=</mo><mi>T</mi></mrow></math>. During reverse sampling, Nichol et al. [2021] shift the Gaussian mean of Equation 7.1 along the image gradient of the CLIP similarity score between <math><msub><mi>x</mi><mi>t</mi></msub></math> and the text prompt, implementing Bayes' rule <math><mrow><msub><mo>∇</mo><mi>x</mi></msub><mi>log</mi><mi>p</mi><mo>(</mo><mi>x</mi><mo>∣</mo><mi>c</mi><mo>)</mo><mo>=</mo><msub><mo>∇</mo><mi>x</mi></msub><mi>log</mi><mi>p</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>+</mo><msub><mo>∇</mo><mi>x</mi></msub><mi>log</mi><mi>p</mi><mo>(</mo><mi>c</mi><mo>∣</mo><mi>x</mi><mo>)</mo></mrow></math> step by step.
+          </p>
+        </details>
+
+        <nav class="chapter-nav" aria-label="Chapter pagination">
+          <a href="06-prediction.html">← Chapter 6 · Prediction</a>
+          <a href="08-compute-schism.html">Next: Chapter 8 · The Compute Schism →</a>
+        </nav>
+
+        <footer class="site-footer">
+          <p>
+            Adapted and expanded from Chapter 7 (pp. 141–148) of <em>The Little Book of Deep Learning</em> (v1.3) by François Fleuret (<a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">official PDF</a>). Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.
+          </p>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/ch07-widgets.js" defer></script>
+</body>
+</html>

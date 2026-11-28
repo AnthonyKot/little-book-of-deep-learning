@@ -1,0 +1,1275 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ch. 3 Training — The Little Book of Deep Learning</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+  <div class="progress-bar" aria-hidden="true">
+    <div id="progress-fill" class="progress-bar__fill"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="../index.html">
+        <span>← Contents</span>
+        <span class="brand__badge">Part I · Ch. 3</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell page-shell--with-toc">
+    <aside class="sidebar-toc" aria-label="Chapter sections">
+      <p class="sidebar-toc__title">On this page</p>
+      <ul class="sidebar-toc__list">
+        <li><a href="#losses">3.1 Losses</a></li>
+        <li><a href="#cross-entropy">↳ Cross-entropy &amp; softargmax</a></li>
+        <li><a href="#contrastive-loss">↳ Contrastive &amp; proxy losses</a></li>
+        <li><a href="#autoregressive">3.2 Autoregressive models</a></li>
+        <li><a href="#causal-models">↳ Causal parallel training &amp; BPE</a></li>
+        <li><a href="#gradient-descent">3.3 Gradient descent</a></li>
+        <li><a href="#sgd-adam">↳ Mini-batch SGD &amp; Adam</a></li>
+        <li><a href="#optimizer-lab">Interactive: SGD vs. Adam</a></li>
+        <li><a href="#backpropagation">3.4 Backpropagation</a></li>
+        <li><a href="#backprop-resources">↳ Memory, compute &amp; vanishing</a></li>
+        <li><a href="#value-of-depth">3.5 The value of depth</a></li>
+        <li><a href="#warping-lab">Interactive: Space warping</a></li>
+        <li><a href="#training-protocols">3.6 Training protocols</a></li>
+        <li><a href="#benefits-of-scale">3.7 The benefits of scale</a></li>
+        <li><a href="#parallel-training">3.8 Large-scale parallel training</a></li>
+        <li><a href="#vram-lab">Interactive: Parallel VRAM lab</a></li>
+        <li><a href="#checkpoints">Intuition checkpoints</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <article class="prose">
+        <div class="chapter-kicker">Part I: Foundations · Chapter 3 (Fleuret pp. 25–58)</div>
+        <h1>Training</h1>
+        <p class="chapter-Lead">
+          As introduced in Chapter 1, training a parametric model consists of finding parameters <math><msup><mi>w</mi><mo>*</mo></msup></math> that minimize a scalar loss <math><mrow><mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math> measuring how well the predictor <math><mrow><mi>f</mi><mo>(</mo><mo>·</mo><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> performs across a training set <math><mi>𝒟</mi></math>. Because modern deep architectures compose dozens or hundreds of non-linear layers across millions or hundreds of billions of parameters—and because real-world accuracy tracks how thoroughly <math><mrow><mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math> is driven down—this optimization sits at the heart of both the mathematical and systems engineering challenges of deep learning.
+        </p>
+
+        <section class="calibration-card" aria-label="Chapter adaptation summary">
+          <div class="calibration-card__header">
+            <span>Full-Depth Edition · Chapter 3</span>
+            <span class="calibration-pill">Full Book Scope + Geometric &amp; Systems Intuition</span>
+          </div>
+          <div class="calibration-card__grid">
+            <div>
+              <strong>Complete Book Coverage:</strong> All 8 sections (pp. 25–58)—MSE, log-likelihood, cross-entropy &amp; softargmax, triplet contrastive loss, weight decay, causal autoregressive models, perplexity, BPE, SGD &amp; Adam, backpropagation &amp; Autograd, resource &amp; gradient pathologies, feature warping, protocols &amp; fine-tuning, Kaplan scaling laws, Table 3.1, landmark FLOPs/energy, and DDP/FSDP/Pipeline/Tensor parallelism.
+            </div>
+            <div>
+              <strong>Widened Explanations:</strong> Why "softmax" is really <em>softargmax</em> + log-sum-exp numerical stability, explicit Adam moment updates, why Vector-Jacobian Products avoid <math><mrow><msup><mn>10</mn><mn>12</mn></msup></mrow></math>-entry Jacobians, the 3× FLOPs and 16-bytes-per-parameter mixed-precision rules, and three interactive simulations.
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="losses">3.1 Losses</h2>
+        <p>
+          Before an optimizer can move a single weight, we must translate our notion of "good model behavior" into a single differentiable scalar <math><mrow><mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math>. Different prediction regimes naturally induce different canonical losses.
+        </p>
+        <p>
+          When predicting a continuous vector or scalar <math><mrow><msub><mi>y</mi><mi>n</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mi>K</mi></msup></mrow></math>, the workhorse objective is the <strong>mean squared error (MSE)</strong> introduced in Equation 1.1:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>ℒ</mi><mtext>mse</mtext></msub><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <mfrac><mn>1</mn><mi>N</mi></mfrac>
+            <munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
+            <msup><mrow><mo>‖</mo><msub><mi>y</mi><mi>n</mi></msub><mo>−</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mo>‖</mo></mrow><mn>2</mn></msup><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Geometrically, MSE penalizes Euclidean distance in output space; probabilistically, minimizing MSE is equivalent to maximizing the data likelihood under an isotropic Gaussian noise model <math><mrow><mi>Y</mi><mo>∣</mo><mrow><mi>X</mi><mo>=</mo><mi>x</mi></mrow><mo>∼</mo><mi>𝒩</mi><mo>(</mo><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo><mo>,</mo><msup><mi>σ</mi><mn>2</mn></msup><mi>I</mi><mo>)</mo></mrow></math>, which drives an expressive predictor toward the conditional expectation <math><mrow><mi>𝔼</mi><mo>[</mo><mi>Y</mi><mo>∣</mo><mrow><mi>X</mi><mo>=</mo><mi>x</mi></mrow><mo>]</mo></mrow></math>.
+        </p>
+        <p>
+          For unsupervised <strong>density modeling</strong>—where the training set consists of unlabeled observations <math><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>N</mi></msub></mrow></math> and we want to model their underlying probability distribution—the canonical criterion is the <strong>likelihood</strong> of the dataset. Assuming independent and identically distributed (i.i.d.) samples, the joint dataset likelihood is a product <math><mrow><msubsup><mo>∏</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></msubsup><msub><mi>p</mi><mi>w</mi></msub><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>)</mo></mrow></math>. Multiplying millions of densities directly would immediately underflow floating-point arithmetic, and products are awkward to differentiate. Instead, if the network output <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> directly parameterizes a normalized <strong>log-probability</strong> or <strong>log-density</strong> <math><mrow><mi>log</mi><msub><mi>p</mi><mi>w</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math>, maximizing dataset likelihood becomes minimizing the negative sum (or average) of its values across the training set:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>ℒ</mi><mtext>nll</mtext></msub><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <mo>−</mo>
+            <munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
+            <mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <h3 id="cross-entropy">Cross-Entropy, Logits, and Softargmax</h3>
+        <p>
+          For <strong>classification</strong> into a finite set of classes <math><mrow><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>C</mi><mo>}</mo></mrow></math>, we want the network to output a valid probability distribution over the <math><mi>C</mi></math> classes—non-negative numbers that sum to 1—without forcing awkward positivity or simplex constraints onto the internal linear layers of the network.
+        </p>
+        <p>
+          The universal strategy is to let the model emit an unconstrained real vector <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo><mo>∈</mo><msup><mi>ℝ</mi><mi>C</mi></msup></mrow></math> with one score <math><mrow><mi>f</mi><msub><mrow><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow><mi>y</mi></msub></mrow></math> per class <math><mi>y</mi></math>. Each unconstrained score is interpreted as the logarithm of an <em>unnormalized</em> probability and is called a <strong>logit</strong>. Exponentiating maps every real logit onto <math><mrow><mo>(</mo><mn>0</mn><mo>,</mo><mo>+</mo><mi>∞</mi><mo>)</mo></mrow></math>, and dividing by their sum normalizes them into an estimate of the <strong>posterior probabilities</strong> of class <math><mi>Y</mi></math> given input <math><mi>X</mi></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><mi>Y</mi><mo>=</mo><mi>y</mi><mo>∣</mo><mi>X</mi><mo>=</mo><mi>x</mi><mo>)</mo>
+            <mo>=</mo>
+            <mfrac>
+              <mrow><mi>exp</mi><mi>f</mi><msub><mrow><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow><mi>y</mi></msub></mrow>
+              <mrow><munder><mo>∑</mo><mi>z</mi></munder><mi>exp</mi><mi>f</mi><msub><mrow><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow><mi>z</mi></msub></mrow>
+            </mfrac><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          In mainstream deep learning libraries, this mapping <math><mrow><msup><mi>ℝ</mi><mi>C</mi></msup><mo>→</mo><msup><mrow><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow><mi>C</mi></msup></mrow></math> is called the <strong>softmax</strong>—or, as Fleuret notes, far more accurately the <strong>softargmax</strong>—of the logits.
+        </p>
+
+        <div class="callout callout--sharpen">
+          <p class="callout__title">Why "Softargmax" Is the Right Name—and How Log-Sum-Exp Prevents Overflow</p>
+          <p>
+            Why is "softmax" a historical misnomer? The scalar function <math><mrow><mi>max</mi><mo>(</mo><msub><mi>u</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>u</mi><mi>C</mi></msub><mo>)</mo></mrow></math> returns the <em>largest value</em> (e.g., <math><mrow><mi>max</mi><mo>(</mo><mn>2</mn><mo>,</mo><mn>10</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>=</mo><mn>10</mn></mrow></math>), whose smooth approximation is <math><mrow><mtext>lse</mtext><mo>(</mo><mi>u</mi><mo>)</mo><mo>=</mo><mi>log</mi><msub><mo>∑</mo><mi>z</mi></msub><mi>exp</mi><mo>(</mo><msub><mi>u</mi><mi>z</mi></msub><mo>)</mo><mo>≈</mo><mn>10.00045</mn></mrow></math>. By contrast, <math><mrow><mi>argmax</mi><mo>(</mo><mn>2</mn><mo>,</mo><mn>10</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow></math> identifies <em>which index won</em>—represented as a one-hot indicator vector <math><mrow><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>,</mo><mn>0</mn><mo>)</mo></mrow></math>. Taking the gradient of <math><mrow><mtext>lse</mtext><mo>(</mo><mi>u</mi><mo>)</mo></mrow></math> yields <math><mrow><msub><mrow><mo>(</mo><mo>∇</mo><mtext>lse</mtext><mo>(</mo><mi>u</mi><mo>)</mo><mo>)</mo></mrow><mi>y</mi></msub><mo>=</mo><mi>exp</mi><mo>(</mo><msub><mi>u</mi><mi>y</mi></msub><mo>)</mo><mo>/</mo><msub><mo>∑</mo><mi>z</mi></msub><mi>exp</mi><mo>(</mo><msub><mi>u</mi><mi>z</mi></msub><mo>)</mo><mo>≈</mo><mo>(</mo><mn>0.0003</mn><mo>,</mo><mn>0.9996</mn><mo>,</mo><mn>0.0001</mn><mo>)</mo></mrow></math>: a smooth, differentiable relaxation of <strong>argmax</strong>!
+          </p>
+          <p>
+            Notice also a vital algebraic symmetry: adding any constant <math><mi>c</mi></math> to every logit leaves softargmax unchanged because <math><mrow><mi>exp</mi><mo>(</mo><mi>c</mi><mo>)</mo></mrow></math> factors out of numerator and denominator. In <code>FP16</code>, <math><mrow><mi>exp</mi><mo>(</mo><mn>12</mn><mo>)</mo><mo>≈</mo><mn>162,754</mn></mrow></math> already overflows to <code>Inf</code>! Frameworks prevent this via the <strong>log-sum-exp shift</strong>: let <math><mrow><mi>m</mi><mo>=</mo><msub><mi>max</mi><mi>z</mi></msub><msub><mi>u</mi><mi>z</mi></msub></mrow></math> and evaluate <math><mrow><mi>exp</mi><mo>(</mo><msub><mi>u</mi><mi>y</mi></msub><mo>−</mo><mi>m</mi><mo>)</mo><mo>/</mo><msub><mo>∑</mo><mi>z</mi></msub><mi>exp</mi><mo>(</mo><msub><mi>u</mi><mi>z</mi></msub><mo>−</mo><mi>m</mi><mo>)</mo></mrow></math>. Every exponent is now <math><mrow><mo>≤</mo><mn>0</mn></mrow></math>, the largest term is exactly <math><mrow><mi>exp</mi><mo>(</mo><mn>0</mn><mo>)</mo><mo>=</mo><mn>1</mn></mrow></math>, and overflow becomes impossible.
+          </p>
+        </div>
+
+        <p>
+          Once <math><mrow><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><mi>Y</mi><mo>=</mo><msub><mi>y</mi><mi>n</mi></msub><mo>∣</mo><mi>X</mi><mo>=</mo><msub><mi>x</mi><mi>n</mi></msub><mo>)</mo></mrow></math> is interpreted as the conditional probability of the ground-truth class <math><msub><mi>y</mi><mi>n</mi></msub></math>, maximum conditional likelihood dictates maximizing the probability assigned to the true labels across the dataset—or equivalently minimizing their average negative log-probability, the <strong>cross-entropy loss</strong>:
+        </p>
+
+        <math display="block">
+          <mtable columnalign="left">
+            <mtr>
+              <mtd>
+                <msub><mi>ℒ</mi><mtext>ce</mtext></msub><mo>(</mo><mi>w</mi><mo>)</mo>
+                <mo>=</mo>
+                <mo>−</mo><mfrac><mn>1</mn><mi>N</mi></mfrac>
+                <munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
+                <mi>log</mi><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><mi>Y</mi><mo>=</mo><msub><mi>y</mi><mi>n</mi></msub><mo>∣</mo><mi>X</mi><mo>=</mo><msub><mi>x</mi><mi>n</mi></msub><mo>)</mo>
+              </mtd>
+            </mtr>
+            <mtr>
+              <mtd>
+                <mphantom><msub><mi>ℒ</mi><mtext>ce</mtext></msub><mo>(</mo><mi>w</mi><mo>)</mo></mphantom>
+                <mo>=</mo>
+                <mfrac><mn>1</mn><mi>N</mi></mfrac>
+                <munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
+                <munder>
+                  <munder>
+                    <mrow>
+                      <mo>−</mo><mi>log</mi>
+                      <mfrac>
+                        <mrow><mi>exp</mi><mi>f</mi><msub><mrow><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo></mrow><msub><mi>y</mi><mi>n</mi></msub></msub></mrow>
+                        <mrow><munder><mo>∑</mo><mi>z</mi></munder><mi>exp</mi><mi>f</mi><msub><mrow><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo></mrow><mi>z</mi></msub></mrow>
+                      </mfrac>
+                    </mrow>
+                    <mo>⏟</mo>
+                  </munder>
+                  <mrow><msub><mi>L</mi><mtext>ce</mtext></msub><mo>(</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mo>,</mo><msub><mi>y</mi><mi>n</mi></msub><mo>)</mo></mrow>
+                </munder><mtext>.</mtext>
+              </mtd>
+            </mtr>
+          </mtable>
+        </math>
+
+        <p>
+          Notice how cleanly the per-sample loss <math><mrow><msub><mi>L</mi><mtext>ce</mtext></msub><mo>(</mo><mi>u</mi><mo>,</mo><mi>y</mi><mo>)</mo><mo>=</mo><mo>−</mo><msub><mi>u</mi><mi>y</mi></msub><mo>+</mo><mi>log</mi><msub><mo>∑</mo><mi>z</mi></msub><mi>exp</mi><mo>(</mo><msub><mi>u</mi><mi>z</mi></msub><mo>)</mo></mrow></math> behaves when differentiated with respect to the logit vector <math><mi>u</mi></math>: its gradient is simply <math><mrow><msub><mo>∇</mo><mi>u</mi></msub><msub><mi>L</mi><mtext>ce</mtext></msub><mo>=</mo><mover><mi>p</mi><mo>^</mo></mover><mo>−</mo><msub><mi>e</mi><mi>y</mi></msub></mrow></math>, the predicted probability vector minus the one-hot target! Even if the model assigns <math><mrow><mover><mi>p</mi><mo>^</mo></mover><mo>=</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>6</mn></mrow></msup></mrow></math> to the true class, the gradient on <math><msub><mi>u</mi><mi>y</mi></msub></math> is a crisp <math><mrow><mo>−</mo><mn>0.999999</mn></mrow></math> rather than saturating to zero.
+        </p>
+
+        <h3 id="contrastive-loss">Contrastive Loss and Metric Learning</h3>
+        <p>
+          In many applications, the network outputs continuous geometric representations or pairwise distances, yet supervision arrives only as <em>relational ranking constraints</em> rather than fixed target coordinates or fixed closed-set classes. The classic setting is <strong>metric learning</strong>—for example, face verification, where new identities appear at test time and we want a learned dissimilarity measure <math><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>,</mo><msup><mi>x</mi><mo>′</mo></msup><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math> such that any anchor picture <math><msub><mi>x</mi><mi>a</mi></msub></math> of a person lies closer to another picture <math><msub><mi>x</mi><mi>b</mi></msub></math> of the <em>same</em> person than to any picture <math><msub><mi>x</mi><mi>c</mi></msub></math> of <em>someone else</em>.
+        </p>
+        <p>
+          Rather than regressing arbitrary target numbers, we minimize a <strong>contrastive loss</strong> (here in its triplet margin form). Summing over triplets <math><mrow><mo>(</mo><msub><mi>x</mi><mi>a</mi></msub><mo>,</mo><msub><mi>x</mi><mi>b</mi></msub><mo>,</mo><msub><mi>x</mi><mi>c</mi></msub><mo>)</mo></mrow></math> with <math><mrow><msub><mi>y</mi><mi>a</mi></msub><mo>=</mo><msub><mi>y</mi><mi>b</mi></msub><mo>≠</mo><msub><mi>y</mi><mi>c</mi></msub></mrow></math>, each triplet contributes:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>max</mi><mo>(</mo>
+            <mn>0</mn><mo>,</mo><mspace width="0.25em"></mspace>
+            <mn>1</mn><mo>−</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>a</mi></msub><mo>,</mo><msub><mi>x</mi><mi>c</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mo>+</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>a</mi></msub><mo>,</mo><msub><mi>x</mi><mi>b</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo>
+            <mo>)</mo><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Inspect the hinge condition closely: this penalty is strictly positive unless <math><mrow><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>a</mi></msub><mo>,</mo><msub><mi>x</mi><mi>c</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mo>≥</mo><mn>1</mn><mo>+</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>a</mi></msub><mo>,</mo><msub><mi>x</mi><mi>b</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math>. Why is the constant margin <math><mn>1</mn></math> indispensable? If we merely asked for <math><mrow><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>a</mi></msub><mo>,</mo><msub><mi>x</mi><mi>c</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mo>≥</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>a</mi></msub><mo>,</mo><msub><mi>x</mi><mi>b</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math>, a degenerate network that mapped every input on Earth to the exact same point (<math><mrow><mi>f</mi><mo>≡</mo><mn>0</mn></mrow></math>) would achieve zero loss instantaneously! Enforcing a unit safety buffer <math><mn>1</mn></math> establishes an intrinsic length scale, pulling same-class pairs together while actively pushing impostors outside the margin—and switching off the gradient once a triplet is already separated by more than <math><mn>1</mn></math> so capacity focuses on hard, confusable pairs. (In §6.6, we will also see CLIP generalize contrastive training via cross-entropy over an <math><mrow><mi>N</mi><mo>×</mo><mi>N</mi></mrow></math> matrix of cosine similarities.)
+        </p>
+
+        <h3>Engineering the Loss: Differentiable Proxies and Weight Decay</h3>
+        <p>
+          Stepping back, notice a recurring pattern: <strong>the loss minimized during training is almost never the exact operational metric we care about at deployment, but a smooth proxy engineered to make optimization tractable</strong>. In image classification, our true business metric is the 0–1 classification error rate—the fraction of inputs where <math><mrow><msub><mi>argmax</mi><mi>y</mi></msub><mi>f</mi><msub><mrow><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo></mrow><mi>y</mi></msub><mo>≠</mo><msub><mi>y</mi><mi>n</mi></msub></mrow></math>. Yet training directly on error rate is hopeless: nudge a weight by <math><msup><mn>10</mn><mrow><mo>−</mo><mn>5</mn></mrow></msup></math> and either no class ranking flips (so the loss change is literally <math><mn>0</mn></math>) or a ranking jumps discontinuously. Because a step function has zero gradient almost everywhere, gradient descent (§3.3) would stand blindfolded on a flat plateau. Cross-entropy replaces that staircase with a smooth convex bowl in logit space whose slope continuously guides parameters toward higher confidence on the correct class.
+        </p>
+        <p>
+          Loss engineering also lets us add explicit terms depending directly on the parameters <math><mi>w</mi></math> to favor well-behaved solutions. The most widespread parameter penalty is <strong>weight decay</strong> (<math><msub><mi>ℓ</mi><mn>2</mn></msub></math> regularization), which adds a term proportional to the sum of squared parameters:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>ℒ</mi><mtext>reg</mtext></msub><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>+</mo>
+            <mi>λ</mi><msup><mrow><mo>‖</mo><mi>w</mi><mo>‖</mo></mrow><mn>2</mn></msup><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          From a probabilistic perspective, adding <math><mrow><mi>λ</mi><msup><mrow><mo>‖</mo><mi>w</mi><mo>‖</mo></mrow><mn>2</mn></msup></mrow></math> to a negative log-likelihood loss is mathematically identical to Maximum A Posteriori (MAP) estimation under a zero-mean <strong>Gaussian Bayesian prior</strong> <math><mrow><mi>p</mi><mo>(</mo><mi>w</mi><mo>)</mo><mo>∝</mo><mi>exp</mi><mo>(</mo><mo>−</mo><mi>λ</mi><msup><mrow><mo>‖</mo><mi>w</mi><mo>‖</mo></mrow><mn>2</mn></msup><mo>)</mo></mrow></math> on the weights! By penalizing large weights, weight decay damps sharp, high-curvature sensitivity to individual training examples: it slightly degrades fit on the training set itself, in exchange for shrinking the generalization gap between training error and performance on unseen test data.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="autoregressive">3.2 Autoregressive Models</h2>
+        <p>
+          How do we model complex, high-dimensional discrete sequences—sentences of words, source code, or tokenized image patches? Directly tabulating a joint distribution over sequences of length <math><mi>T</mi></math> drawn from a vocabulary of size <math><mi>K</mi></math> would require <math><msup><mi>K</mi><mi>T</mi></msup></math> probabilities—an astronomical number even for <math><mrow><mi>T</mi><mo>=</mo><mn>20</mn></mrow></math>. <strong>Autoregressive models</strong> dissolve this curse of dimensionality by turning high-dimensional joint density estimation into a sequence of standard <math><mi>K</mi></math>-way classification problems.
+        </p>
+
+        <h3>The Chain Rule for Probabilities</h3>
+        <p>
+          Any joint probability distribution over a sequence of random variables <math><mrow><mo>(</mo><msub><mi>X</mi><mn>1</mn></msub><mo>,</mo><msub><mi>X</mi><mn>2</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mi>T</mi></msub><mo>)</mo></mrow></math> factors <em>exactly</em>—with zero simplifying independence assumptions—via the <strong>chain rule</strong> of probability theory:
+        </p>
+
+        <math display="block">
+          <mtable columnalign="left">
+            <mtr>
+              <mtd>
+                <mi>P</mi><mo>(</mo><msub><mi>X</mi><mn>1</mn></msub><mo>=</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><msub><mi>X</mi><mn>2</mn></msub><mo>=</mo><msub><mi>x</mi><mn>2</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mi>T</mi></msub><mo>=</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo>
+                <mo>=</mo>
+              </mtd>
+            </mtr>
+            <mtr>
+              <mtd>
+                <mspace width="1.5em"></mspace>
+                <mi>P</mi><mo>(</mo><msub><mi>X</mi><mn>1</mn></msub><mo>=</mo><msub><mi>x</mi><mn>1</mn></msub><mo>)</mo>
+              </mtd>
+            </mtr>
+            <mtr>
+              <mtd>
+                <mspace width="0.5em"></mspace><mo>×</mo><mspace width="0.3em"></mspace>
+                <mi>P</mi><mo>(</mo><msub><mi>X</mi><mn>2</mn></msub><mo>=</mo><msub><mi>x</mi><mn>2</mn></msub><mo>∣</mo><msub><mi>X</mi><mn>1</mn></msub><mo>=</mo><msub><mi>x</mi><mn>1</mn></msub><mo>)</mo>
+              </mtd>
+            </mtr>
+            <mtr>
+              <mtd>
+                <mspace width="1.5em"></mspace><mo>⋯</mo>
+              </mtd>
+            </mtr>
+            <mtr>
+              <mtd>
+                <mspace width="0.5em"></mspace><mo>×</mo><mspace width="0.3em"></mspace>
+                <mi>P</mi><mo>(</mo><msub><mi>X</mi><mi>T</mi></msub><mo>=</mo><msub><mi>x</mi><mi>T</mi></msub><mo>∣</mo><msub><mi>X</mi><mn>1</mn></msub><mo>=</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mrow><mi>T</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>x</mi><mrow><mi>T</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>)</mo><mtext>.</mtext>
+              </mtd>
+            </mtr>
+          </mtable>
+        </math>
+
+        <p>
+          While valid for continuous or discrete sequences alike, this factorization shines when each element <math><msub><mi>x</mi><mi>t</mi></msub></math> is a discrete <strong>token</strong> from a finite <strong>vocabulary</strong> <math><mrow><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>K</mi><mo>}</mo></mrow></math>. Adopting Fleuret's clean formal convention that an extra symbol <math><mi>∅</mi></math> denotes an "unknown" (not-yet-observed) slot, any prefix event <math><mrow><mo>{</mo><msub><mi>X</mi><mn>1</mn></msub><mo>=</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>}</mo></mrow></math> is encoded as the vector <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><mi>∅</mi><mo>,</mo><mo>…</mo><mo>,</mo><mi>∅</mi><mo>)</mo><mo>∈</mo><msup><mrow><mo>{</mo><mi>∅</mi><mo>,</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>K</mi><mo>}</mo></mrow><mi>T</mi></msup></mrow></math>.
+        </p>
+        <p>
+          Now a single parametric network
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>f</mi><mo>:</mo><msup><mrow><mo>{</mo><mi>∅</mi><mo>,</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>K</mi><mo>}</mo></mrow><mi>T</mi></msup><mo>→</mo><msup><mi>ℝ</mi><mi>K</mi></msup>
+          </mrow>
+        </math>
+
+        <p>
+          that maps any such prefix to a vector <math><msub><mi>l</mi><mi>t</mi></msub></math> of <math><mi>K</mi></math> logits parameterizes the conditional distribution <math><mrow><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><msub><mi>X</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>X</mi><mn>1</mn></msub><mo>=</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>)</mo></mrow></math> via softargmax! By the chain rule, sampling <math><msub><mi>x</mi><mn>1</mn></msub></math> from <math><mrow><mi>f</mi><mo>(</mo><mi>∅</mi><mo>,</mo><mo>…</mo><mo>,</mo><mi>∅</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math>, feeding <math><msub><mi>x</mi><mn>1</mn></msub></math> back in to sample <math><msub><mi>x</mi><mn>2</mn></msub></math> from <math><mrow><mi>f</mi><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mi>∅</mi><mo>,</mo><mo>…</mo><mo>,</mo><mi>∅</mi><mo>;</mo><mi>w</mi><mo>)</mo></mrow></math>, and repeating <math><mi>T</mi></math> times produces a complete sequence distributed according to the full joint distribution—an <strong>autoregressive generative model</strong>.
+        </p>
+        <p>
+          Even better, take the negative logarithm of the chain rule: the negative log-likelihood of an entire sequence <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo></mrow></math> decomposes into the sum across time steps <math><mrow><mi>t</mi><mo>=</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>T</mi></mrow></math> of the standard next-token cross-entropy loss:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>L</mi><mtext>ce</mtext></msub><mo>(</mo>
+            <mi>f</mi><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><mi>∅</mi><mo>,</mo><mo>…</mo><mo>,</mo><mi>∅</mi><mo>;</mo><mi>w</mi><mo>)</mo><mo>,</mo><mspace width="0.2em"></mspace><msub><mi>x</mi><mi>t</mi></msub>
+            <mo>)</mo><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          When evaluating language and sequence models, practitioners classically report <strong>perplexity</strong> rather than raw cross-entropy:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mtext>Perplexity</mtext>
+            <mo>=</mo>
+            <mi>exp</mi><mo>(</mo><msub><mi>ℒ</mi><mtext>ce</mtext></msub><mo>)</mo><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Why is perplexity so intuitive? A discrete uniform distribution over <math><mi>M</mi></math> equally likely tokens has entropy <math><mrow><mo>−</mo><msubsup><mo>∑</mo><mrow><mi>m</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></msubsup><mfrac><mn>1</mn><mi>M</mi></mfrac><mi>log</mi><mfrac><mn>1</mn><mi>M</mi></mfrac><mo>=</mo><mi>log</mi><mi>M</mi></mrow></math>, so its exponential is <math><mrow><mi>exp</mi><mo>(</mo><mi>log</mi><mi>M</mi><mo>)</mo><mo>=</mo><mi>M</mi></mrow></math>. Thus <strong>perplexity equals the effective uniform branching factor</strong>: a language model with a perplexity of <math><mn>8.5</mn></math> over a <math><mn>50,000</mn></math>-token vocabulary is, on average at each step, as uncertain about the next token as if it were choosing uniformly among <math><mn>8.5</mn></math> plausible candidates. (Note that <math><mi>exp</mi></math> assumes natural-log cross-entropy in nats; if cross-entropy is measured in base-2 bits, perplexity is <math><msup><mn>2</mn><msub><mi>ℒ</mi><mtext>ce</mtext></msub></msup></math>, yielding the exact same branching number.)
+        </p>
+
+        <h3 id="causal-models">Causal Models: Parallel Training vs. Sequential Sampling</h3>
+        <p>
+          Look closely at the naive training recipe above: feeding <math><mi>T</mi></math> separate padded inputs <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mi>∅</mi><mo>,</mo><mo>…</mo><mo>)</mo></mrow></math>, <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><msub><mi>x</mi><mn>2</mn></msub><mo>,</mo><mi>∅</mi><mo>,</mo><mo>…</mo><mo>)</mo></mrow></math>, …, <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mrow><mi>T</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>,</mo><mi>∅</mi><mo>)</mo></mrow></math> through <math><mi>f</mi></math> repeats virtually all the feature computation done on prefix <math><mrow><mi>t</mi><mo>&lt;</mo><msup><mi>t</mi><mo>′</mo></msup></mrow></math> over and over again for every later step <math><msup><mi>t</mi><mo>′</mo></msup></math>! Because <math><mi>T</mi></math> in modern models spans hundreds to tens of thousands of tokens, wasting a factor of <math><mi>T</mi></math> in compute would make Large Language Models impossible to train.
+        </p>
+        <p>
+          The architectural breakthrough is to design <math><mi>f</mi></math> so that it predicts <strong>all <math><mi>T</mi></math> logit vectors <math><mrow><msub><mi>l</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>l</mi><mi>T</mi></msub></mrow></math> simultaneously in a single pass</strong>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>f</mi><mo>:</mo><msup><mrow><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>K</mi><mo>}</mo></mrow><mi>T</mi></msup><mo>→</mo><msup><mi>ℝ</mi><mrow><mi>T</mi><mo>×</mo><mi>K</mi></mrow></msup><mtext>,</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          while wiring its internal computation graph so that <strong>the predicted logits <math><msub><mi>l</mi><mi>t</mi></msub></math> (for target <math><msub><mi>x</mi><mi>t</mi></msub></math>) depend strictly on earlier inputs <math><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow></math></strong>—equivalently, an input token <math><msub><mi>x</mi><mi>t</mi></msub></math> can influence output logits <math><msub><mi>l</mi><mi>s</mi></msub></math> only at strictly later indices <math><mrow><mi>s</mi><mo>&gt;</mo><mi>t</mi></mrow></math>. Such an architecture is called <strong>causal</strong> because information never leaks backward from the future into the past.
+        </p>
+
+        <figure class="figure-card" id="fig-causal">
+          <svg viewBox="0 0 640 235" width="640" height="235" role="img" aria-label="Causal autoregressive model diagram comparing single-pass parallel training arrows and sequential sampling feedback arrows">
+            <defs>
+              <marker id="arr-fwd" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                <path d="M1,1.5 L8.5,5 L1,8.5" fill="none" stroke="var(--text-primary)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+              <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                <path d="M1,1.5 L8.5,5 L1,8.5" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+              <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                <path d="M1,1.5 L8.5,5 L1,8.5" fill="none" stroke="var(--accent-warm)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+            </defs>
+
+            <!-- Upward f arrow on the left -->
+            <line x1="68" y1="178" x2="68" y2="54" stroke="var(--text-primary)" stroke-width="2.4" marker-end="url(#arr-fwd)"/>
+            <text x="46" y="122" font-family="var(--font-math)" font-style="italic" font-size="19" fill="var(--text-primary)">f</text>
+
+            <!-- Top row: predicted logits l_1 ... l_T -->
+            <g font-family="var(--font-math)" font-size="17" fill="var(--text-primary)" text-anchor="middle">
+              <text x="135" y="36"><tspan font-style="italic">l</tspan><tspan dy="4" font-size="12">1</tspan></text>
+              <text x="220" y="36"><tspan font-style="italic">l</tspan><tspan dy="4" font-size="12">2</tspan></text>
+              <text x="305" y="36"><tspan font-style="italic">l</tspan><tspan dy="4" font-size="12">3</tspan></text>
+              <text x="390" y="36" fill="var(--text-muted)">…</text>
+              <text x="475" y="36"><tspan font-style="italic">l</tspan><tspan dy="4" font-size="12">T−1</tspan></text>
+              <text x="565" y="36"><tspan font-style="italic">l</tspan><tspan dy="4" font-size="12">T</tspan></text>
+            </g>
+
+            <!-- Bottom row: input sequence x_1 ... x_{T-1} -->
+            <g font-family="var(--font-math)" font-size="17" fill="var(--text-primary)" text-anchor="middle">
+              <text x="220" y="205"><tspan font-style="italic">x</tspan><tspan dy="4" font-size="12">1</tspan></text>
+              <text x="305" y="205"><tspan font-style="italic">x</tspan><tspan dy="4" font-size="12">2</tspan></text>
+              <text x="390" y="205" fill="var(--text-muted)">…</text>
+              <text x="475" y="205"><tspan font-style="italic">x</tspan><tspan dy="4" font-size="12">T−2</tspan></text>
+              <text x="565" y="205"><tspan font-style="italic">x</tspan><tspan dy="4" font-size="12">T−1</tspan></text>
+            </g>
+
+            <!-- Blue causal forward modulation arrows: x_t -> l_s for s > t -->
+            <g stroke="var(--accent)" stroke-width="1.8" fill="none" marker-end="url(#arr-blue)">
+              <!-- From x_1 (x=220) to l_2, l_3, l_{T-1}, l_T -->
+              <line x1="220" y1="180" x2="220" y2="52"/>
+              <line x1="225" y1="180" x2="299" y2="52"/>
+              <line x1="230" y1="180" x2="462" y2="52"/>
+              <line x1="234" y1="182" x2="550" y2="52"/>
+              <!-- From x_2 (x=305) to l_3 -->
+              <line x1="305" y1="180" x2="305" y2="52"/>
+              <!-- From x_{T-2} (x=475) to l_{T-1}, l_T -->
+              <line x1="475" y1="180" x2="475" y2="52"/>
+              <line x1="481" y1="180" x2="558" y2="52"/>
+              <!-- From x_{T-1} (x=565) to l_T -->
+              <line x1="565" y1="180" x2="565" y2="52"/>
+            </g>
+
+            <!-- Red sequential sampling arrows: l_t -> x_t -->
+            <g stroke="var(--accent-warm)" stroke-width="2" fill="none" marker-end="url(#arr-red)">
+              <line x1="142" y1="50" x2="212" y2="180"/>
+              <line x1="227" y1="50" x2="297" y2="180"/>
+              <line x1="483" y1="50" x2="556" y2="180"/>
+            </g>
+
+            <!-- Compact inline legend -->
+            <g font-family="var(--font-sans)" font-size="11.5">
+              <line x1="130" y1="226" x2="154" y2="226" stroke="var(--accent)" stroke-width="2"/>
+              <text x="160" y="230" fill="var(--text-secondary)">Causal forward dependencies (all computed in 1 parallel training pass)</text>
+              <line x1="495" y1="226" x2="519" y2="226" stroke="var(--accent-warm)" stroke-width="2"/>
+              <text x="525" y="230" fill="var(--text-secondary)">Sequential sampling</text>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figure 3.1 (Causal Autoregressive Model):</strong> A model <math><mi>f</mi></math> is <em>causal</em> when input token <math><msub><mi>x</mi><mi>t</mi></msub></math> modulates predicted logits <math><msub><mi>l</mi><mi>s</mi></msub></math> strictly for future indices <math><mrow><mi>s</mi><mo>&gt;</mo><mi>t</mi></mrow></math> (blue arrows; <math><msub><mi>l</mi><mn>1</mn></msub></math> predicts <math><msub><mi>x</mi><mn>1</mn></msub></math> unconditionally). During <strong>training</strong>, all ground-truth tokens <math><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub></mrow></math> are already known, so a single parallel forward pass computes <math><mrow><msub><mi>l</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>l</mi><mi>T</mi></msub></mrow></math> at once without leakage. During <strong>sampling</strong>, however, <math><msub><mi>x</mi><mi>t</mi></msub></math> does not exist until we sample it from <math><msub><mi>l</mi><mi>t</mi></msub></math> (red arrows), forcing generation to proceed one token at a time.
+          </figcaption>
+        </figure>
+
+        <p>
+          Study that asymmetry between training and inference in Figure 3.1—it explains both why LLM pre-training saturates thousands of GPU tensor cores effortlessly (every sequence position across the entire context window is evaluated in parallel matrix multiplications!) and why autoregressive token generation at inference time is latency-bound by sequential memory reads (Chapter 8). Also note that while we wrote <math><mi>f</mi></math> on a fixed length <math><mi>T</mi></math> for clarity, practical causal architectures such as masked <strong>Transformers</strong> (§4.8, §5.3) process sequences of arbitrary length seamlessly.
+        </p>
+
+        <h3>Tokenizers and Byte Pair Encoding (BPE)</h3>
+        <p>
+          Natural language arrives as raw Unicode text, not integer indices in <math><mrow><mo>{</mo><mn>1</mn><mo>,</mo><mo>…</mo><mo>,</mo><mi>K</mi><mo>}</mo></mrow></math>. Choosing the granularity of those discrete tokens exposes a sharp trade-off:
+        </p>
+        <ul>
+          <li><strong>Character / byte level</strong> (<math><mrow><mi>K</mi><mo>≈</mo><mn>256</mn></mrow></math>): Tiny vocabulary and zero unknown words, but every sentence stretches into a very long sequence <math><mi>T</mi></math>, inflating sequence compute and forcing the network to spend capacity re-learning basic spelling.</li>
+          <li><strong>Whole-word level</strong> (<math><mrow><mi>K</mi><mo>&gt;</mo><mn>500,000</mn></mrow></math>): Short sequences, but huge output logit matrices, sparse statistics on morphological variants (<em>run, runs, running</em>), and brittle failures on rare names, compounds, or source code.</li>
+        </ul>
+        <p>
+          Modern models delegate text-to-integer conversion to a standalone algorithm called a <strong>tokenizer</strong>, most commonly <strong>Byte Pair Encoding (BPE)</strong> [Sennrich et al., 2015]. Starting from an initial alphabet of individual characters or bytes, BPE scans a training corpus and iteratively <strong>merges the most frequent adjacent pair of tokens into a new vocabulary symbol</strong> until reaching a target vocabulary size <math><mi>K</mi></math> (typically <math><mrow><mn>32,000</mn><mtext>–</mtext><mn>128,000</mn></mrow></math>). Frequent words and morphemes (<code>" the"</code>, <code>"ing"</code>, <code>"tion"</code>) coalesce into single tokens, while rare words or arbitrary code strings decompose cleanly into shorter subword fragments down to individual symbols—balancing token frequencies across variable character lengths without ever failing on unseen strings.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="gradient-descent">3.3 Gradient Descent</h2>
+        <p>
+          Outside special convex-quadratic setups like linear basis regression (§1.2), minimizing <math><mrow><mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math> admits no closed-form algebraic formula for <math><msup><mi>w</mi><mo>*</mo></msup></math>. Instead, deep learning relies universally on iterative first-order optimization: <strong>gradient descent</strong>. Starting from a randomly initialized parameter vector <math><msub><mi>w</mi><mn>0</mn></msub></math>, we repeatedly compute the gradient of the loss with respect to the parameters and step in the opposite direction (Equation 3.1):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>w</mi><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></msub>
+            <mo>=</mo>
+            <msub><mi>w</mi><mi>n</mi></msub>
+            <mo>−</mo>
+            <mi>η</mi><mo>∇</mo><msub><mi>ℒ</mi><mrow><mo>∣</mo><mi>w</mi></mrow></msub><mo>(</mo><msub><mi>w</mi><mi>n</mi></msub><mo>)</mo><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Geometrically, the first-order Taylor expansion <math><mrow><mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>+</mo><mi>δ</mi><mo>)</mo><mo>≈</mo><mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo><mo>+</mo><mo>⟨</mo><mo>∇</mo><msub><mi>ℒ</mi><mrow><mo>∣</mo><mi>w</mi></mrow></msub><mo>(</mo><mi>w</mi><mo>)</mo><mo>,</mo><mi>δ</mi><mo>⟩</mo></mrow></math> tells us that at any point <math><mi>w</mi></math>, the gradient vector <math><mrow><mo>∇</mo><msub><mi>ℒ</mi><mrow><mo>∣</mo><mi>w</mi></mrow></msub><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math> is <strong>orthogonal to the level curves (contours) of <math><mi>ℒ</mi></math></strong> and points in the direction of steepest local increase. Subtracting <math><mrow><mi>η</mi><mo>∇</mo><msub><mi>ℒ</mi><mrow><mo>∣</mo><mi>w</mi></mrow></msub><mo>(</mo><msub><mi>w</mi><mi>n</mi></msub><mo>)</mo></mrow></math> moves the parameter estimate along the direction of steepest local decrease.
+        </p>
+
+        <h3>The Learning Rate <math><mi>η</mi></math> and Its Failure Modes</h3>
+        <p>
+          The positive scalar hyper-parameter <math><mi>η</mi></math>—the <strong>learning rate</strong>—controls step size and sits on a knife-edge:
+        </p>
+        <ul>
+          <li><strong>If <math><mi>η</mi></math> is too small:</strong> Progress crawls at a glacial pace, burning compute budgets while risking getting trapped early in the nearest shallow local minimum or flat saddle region.</li>
+          <li><strong>If <math><mi>η</mi></math> is too large:</strong> Even near a desirable minimum, the step overshoots across the valley onto the opposite wall (where the slope is just as steep or steeper!), causing iterates to bounce wildly back and forth across the canyon without ever descending into its floor—or diverging to infinity outright.</li>
+        </ul>
+
+        <h3 id="sgd-adam">Mini-Batch Stochastic Gradient Descent (SGD) and Adam</h3>
+        <p>
+          Nearly every training loss in practice is an average over <math><mi>N</mi></math> individual sample (or small-group) losses <math><mrow><msub><mi>ℓ</mi><mi>n</mi></msub><mo>(</mo><mi>w</mi><mo>)</mo><mo>=</mo><mi>L</mi><mo>(</mo><mi>f</mi><mo>(</mo><msub><mi>x</mi><mi>n</mi></msub><mo>;</mo><mi>w</mi><mo>)</mo><mo>,</mo><msub><mi>y</mi><mi>n</mi></msub><mo>)</mo></mrow></math>. By linearity of differentiation, the exact dataset gradient is also an average (Equation 3.2):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>ℒ</mi><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <mfrac><mn>1</mn><mi>N</mi></mfrac>
+            <munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
+            <msub><mi>ℓ</mi><mi>n</mi></msub><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mspace width="1.2em"></mspace><mo>⟹</mo><mspace width="1.2em"></mspace>
+            <mo>∇</mo><msub><mi>ℒ</mi><mrow><mo>∣</mo><mi>w</mi></mrow></msub><mo>(</mo><mi>w</mi><mo>)</mo>
+            <mo>=</mo>
+            <mfrac><mn>1</mn><mi>N</mi></mfrac>
+            <munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
+            <mo>∇</mo><msub><mi>ℓ</mi><mrow><mi>n</mi><mo>∣</mo><mi>w</mi></mrow></msub><mo>(</mo><mi>w</mi><mo>)</mo><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Evaluating that exact sum over <math><mrow><mi>N</mi><mo>=</mo><msup><mn>10</mn><mn>7</mn></msup></mrow></math> samples just to take <em>one</em> tiny step <math><mrow><msub><mi>w</mi><mn>0</mn></msub><mo>→</mo><msub><mi>w</mi><mn>1</mn></msub></mrow></math> is wildly wasteful because real datasets contain massive statistical redundancy: the average gradient on 256 randomly shuffled images already points in nearly the same descent direction as all 10 million! Formally, once the dataset <math><mi>𝒟</mi></math> is properly shuffled (exchangeable), any partial average over a random subset of <math><mi>B</mi></math> samples is an <strong>unbiased estimator</strong> of the full gradient (<math><mrow><mi>𝔼</mi><mo>[</mo><mover><mi>g</mi><mo>^</mo></mover><mo>]</mo><mo>=</mo><mo>∇</mo><msub><mi>ℒ</mi><mrow><mo>∣</mo><mi>w</mi></mrow></msub><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math>), trading slight gradient variance for <math><mrow><mi>N</mi><mo>/</mo><mi>B</mi></mrow></math> times more parameter updates under the same compute budget!
+        </p>
+        <p>
+          Combine this statistical fact with the hardware roofline rule from §2.1—that a GPU processes a <strong>batch</strong> of <math><mi>B</mi></math> samples fitting in VRAM almost as fast as a single sample—and we arrive at the universal engine of deep learning: <strong>mini-batch stochastic gradient descent</strong>, or simply <strong>stochastic gradient descent (SGD)</strong>.
+        </p>
+        <p>
+          Two aspects of SGD defy low-dimensional intuition:
+        </p>
+        <ol>
+          <li><strong>Extreme gradualness:</strong> Training a deep model is not a handful of big leaps; it unfolds incrementally across <strong>several million mini-batch gradient steps</strong>.</li>
+          <li><strong>Why high dimensions rescue local search:</strong> In 1D or 2D sketches, non-convex landscapes look riddled with bad local minima traps. In <math><msup><mn>10</mn><mn>8</mn></msup></math>-dimensional parameter space, intuition breaks down: for a critical point (<math><mrow><mo>∇</mo><mi>ℒ</mi><mo>=</mo><mn>0</mn></mrow></math>) to be a true local minimum, the Hessian must curve upward along <em>all <math><msup><mn>10</mn><mn>8</mn></msup></math> axes simultaneously</em>! Almost all high-loss critical points are instead <strong>saddle points</strong> with abundant downward escape directions, while over-parameterization, modern model design (§4), and intrinsic mini-batch sampling noise help iterates slip past sharp traps efficiently.</li>
+        </ol>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Widening the Math: How Adam [Kingma &amp; Ba, 2014] Tames Ill-Conditioned Ravines</p>
+          <p>
+            Even without bad local minima, vanilla SGD struggles whenever loss curvature differs sharply across parameter coordinates—a ubiquitous reality in deep models where embedding layers, attention projections, and biases produce gradients spanning vastly different scales. In a narrow canyon <math><mrow><mi>L</mi><mo>(</mo><msub><mi>w</mi><mn>1</mn></msub><mo>,</mo><msub><mi>w</mi><mn>2</mn></msub><mo>)</mo><mo>=</mo><mn>0.5</mn><msubsup><mi>w</mi><mn>1</mn><mn>2</mn></msubsup><mo>+</mo><mn>12</mn><msubsup><mi>w</mi><mn>2</mn><mn>2</mn></msubsup></mrow></math>, the gradient <math><mrow><mo>(</mo><msub><mi>w</mi><mn>1</mn></msub><mo>,</mo><mn>24</mn><msub><mi>w</mi><mn>2</mn></msub><mo>)</mo></mrow></math> points almost perpendicular to the valley floor! Any <math><mi>η</mi></math> small enough not to explode along steep <math><msub><mi>w</mi><mn>2</mn></msub></math> (<math><mrow><mi>η</mi><mo>&lt;</mo><mn>2</mn><mo>/</mo><mn>24</mn><mo>≈</mo><mn>0.083</mn></mrow></math>) crawls agonizingly slowly along gentle <math><msub><mi>w</mi><mn>1</mn></msub></math>.
+          </p>
+          <p>
+            The most popular SGD variant, <strong>Adam</strong> [Kingma and Ba, 2014], resolves this automatically by maintaining per-coordinate exponential moving averages of the gradient's <strong>mean</strong> <math><msub><mi>m</mi><mi>n</mi></msub></math> (momentum) and uncentered <strong>variance</strong> <math><msub><mi>v</mi><mi>n</mi></msub></math> (typically <math><mrow><msub><mi>β</mi><mn>1</mn></msub><mo>=</mo><mn>0.9</mn></mrow></math>, <math><mrow><msub><mi>β</mi><mn>2</mn></msub><mo>=</mo><mn>0.999</mn></mrow></math>, <math><mrow><mi>ϵ</mi><mo>=</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>8</mn></mrow></msup></mrow></math>):
+          </p>
+          <math display="block">
+            <mtable columnalign="left">
+              <mtr>
+                <mtd>
+                  <msub><mi>m</mi><mi>n</mi></msub><mo>=</mo><msub><mi>β</mi><mn>1</mn></msub><msub><mi>m</mi><mrow><mi>n</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>+</mo><mo>(</mo><mn>1</mn><mo>−</mo><msub><mi>β</mi><mn>1</mn></msub><mo>)</mo><msub><mi>g</mi><mi>n</mi></msub><mtext>,</mtext>
+                  <mspace width="1.6em"></mspace>
+                  <msub><mi>v</mi><mi>n</mi></msub><mo>=</mo><msub><mi>β</mi><mn>2</mn></msub><msub><mi>v</mi><mrow><mi>n</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>+</mo><mo>(</mo><mn>1</mn><mo>−</mo><msub><mi>β</mi><mn>2</mn></msub><mo>)</mo><msub><mi>g</mi><mi>n</mi></msub><mo>⊙</mo><msub><mi>g</mi><mi>n</mi></msub>
+                </mtd>
+              </mtr>
+              <mtr>
+                <mtd>
+                  <msub><mover><mi>m</mi><mo>^</mo></mover><mi>n</mi></msub><mo>=</mo><mfrac><msub><mi>m</mi><mi>n</mi></msub><mrow><mn>1</mn><mo>−</mo><msubsup><mi>β</mi><mn>1</mn><mi>n</mi></msubsup></mrow></mfrac><mtext>,</mtext>
+                  <mspace width="1.8em"></mspace>
+                  <msub><mover><mi>v</mi><mo>^</mo></mover><mi>n</mi></msub><mo>=</mo><mfrac><msub><mi>v</mi><mi>n</mi></msub><mrow><mn>1</mn><mo>−</mo><msubsup><mi>β</mi><mn>2</mn><mi>n</mi></msubsup></mrow></mfrac><mtext>,</mtext>
+                  <mspace width="1.8em"></mspace>
+                  <msub><mi>w</mi><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>w</mi><mi>n</mi></msub><mo>−</mo><mi>η</mi><mfrac><msub><mover><mi>m</mi><mo>^</mo></mover><mi>n</mi></msub><mrow><msqrt><msub><mover><mi>v</mi><mo>^</mo></mover><mi>n</mi></msub></msqrt><mo>+</mo><mi>ϵ</mi></mrow></mfrac><mtext>.</mtext>
+                </mtd>
+              </mtr>
+            </mtable>
+          </math>
+          <p>
+            Along steep <math><msub><mi>w</mi><mn>2</mn></msub></math>, oscillating signs cancel inside <math><msub><mover><mi>m</mi><mo>^</mo></mover><mi>n</mi></msub></math> while large squared gradients inflate <math><msqrt><msub><mover><mi>v</mi><mo>^</mo></mover><mi>n</mi></msub></msqrt></math>, damping lateral bouncing; along shallow <math><msub><mi>w</mi><mn>1</mn></msub></math>, consistent signs accumulate in <math><msub><mover><mi>m</mi><mo>^</mo></mover><mi>n</mi></msub></math> and divide by a tiny <math><msqrt><msub><mover><mi>v</mi><mo>^</mo></mover><mi>n</mi></msub></msqrt></math>, normalizing effective step sizes to <math><mrow><mo>≈</mo><mo>±</mo><mi>η</mi></mrow></math> across every part of the model! (Keep those two extra buffers <math><msub><mi>m</mi><mi>n</mi></msub></math> and <math><msub><mi>v</mi><mi>n</mi></msub></math> in mind—in §3.8 we will see they dominate GPU VRAM!)
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 1: SGD VS ADAM TRAJECTORY LAB -->
+        <section class="sandbox" id="optimizer-lab" aria-label="Interactive Vanilla GD vs Adam Optimizer Trajectory Lab">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Steepest Descent vs. Adam on Ill-Conditioned Valleys</h3>
+            <span class="sandbox__hint">Drag sliders or click anywhere on the contour map to move <math><msub><mi>w</mi><mn>0</mn></msub></math></span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Loss landscape selector">
+            <button type="button" class="preset-btn" id="btn-land-ravine" data-landscape="ravine" aria-pressed="true">Elongated Ravine: 0.5w₁² + 12w₂² (κ = 24)</button>
+            <button type="button" class="preset-btn" id="btn-land-banana" data-landscape="banana" aria-pressed="false">Curved Rosenbrock Valley</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="opt-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__legend">
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-warm);"></span>Vanilla Gradient Descent</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent);"></span>Adam (per-coordinate moment normalization)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-green);"></span>Global Minimum <math><msup><mi>w</mi><mo>*</mo></msup></math></span>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Vanilla GD Final Loss</span>
+              <span class="metric-box__value" id="opt-met-sgd-loss">0.000</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Adam Final Loss</span>
+              <span class="metric-box__value" id="opt-met-adam-loss">0.000</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">GD Regime</span>
+              <span class="metric-box__value" id="opt-met-cond" style="font-size: 0.84rem;">Wall-bouncing</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Start <math><msub><mi>w</mi><mn>0</mn></msub></math> (click canvas)</span>
+              <span class="metric-box__value" id="opt-met-start">(-3.4, 1.4)</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Learning Rate (<math><mi>η</mi></math>) — try pushing above 0.083!</span>
+                <span class="control-group__val" id="val-opt-lr">0.075</span>
+              </span>
+              <input type="range" id="ctrl-opt-lr" min="0.005" max="0.115" step="0.005" value="0.075">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Optimization Steps (<math><mi>n</mi></math>)</span>
+                <span class="control-group__val" id="val-opt-steps">36</span>
+              </span>
+              <input type="range" id="ctrl-opt-steps" min="1" max="80" step="1" value="36">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="backpropagation">3.4 Backpropagation</h2>
+        <p>
+          Gradient descent and Adam assume we can evaluate <math><mrow><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>w</mi></mrow></msub><mo>(</mo><mi>w</mi><mo>)</mo></mrow></math> for a scalar sample loss <math><mrow><mi>ℓ</mi><mo>=</mo><mi>L</mi><mo>(</mo><mi>f</mi><mo>(</mo><mi>x</mi><mo>;</mo><mi>w</mi><mo>)</mo><mo>,</mo><mi>y</mi><mo>)</mo></mrow></math> across millions or billions of parameters. Finite-difference perturbation (<math><mrow><mo>(</mo><mi>ℓ</mi><mo>(</mo><mi>w</mi><mo>+</mo><mi>ϵ</mi><msub><mi>e</mi><mi>i</mi></msub><mo>)</mo><mo>−</mo><mi>ℓ</mi><mo>(</mo><mi>w</mi><mo>)</mo><mo>)</mo><mo>/</mo><mi>ϵ</mi></mrow></math>) would require a billion separate forward passes per mini-batch! Instead, because both <math><mi>f</mi></math> and <math><mi>L</mi></math> are compositions of differentiable tensor operators, the <strong>chain rule</strong> from differential calculus yields exact gradients for <em>all</em> parameters simultaneously at roughly twice the cost of a single forward evaluation.
+        </p>
+
+        <h3>Forward and Backward Passes</h3>
+        <p>
+          Consider a sequential composition of <math><mi>D</mi></math> mappings:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>f</mi><mo>=</mo><msup><mi>f</mi><mrow><mo>(</mo><mi>D</mi><mo>)</mo></mrow></msup><mo>∘</mo><msup><mi>f</mi><mrow><mo>(</mo><mi>D</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>∘</mo><mo>⋯</mo><mo>∘</mo><msup><mi>f</mi><mrow><mo>(</mo><mn>1</mn><mo>)</mo></mrow></msup><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Starting from <math><mrow><msup><mi>x</mi><mrow><mo>(</mo><mn>0</mn><mo>)</mo></mrow></msup><mo>=</mo><mi>x</mi></mrow></math>, we evaluate the network sequentially from <math><mrow><mi>d</mi><mo>=</mo><mn>1</mn></mrow></math> to <math><mi>D</mi></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup>
+            <mo>=</mo>
+            <msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>(</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>;</mo><msub><mi>w</mi><mi>d</mi></msub><mo>)</mo><mtext>,</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          yielding final prediction <math><msup><mi>x</mi><mrow><mo>(</mo><mi>D</mi><mo>)</mo></mrow></msup></math>. The intermediate tensors <math><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></math> are called <strong>activations</strong>, <math><mi>D</mi></math> is the <strong>depth</strong> of the model, each sub-mapping <math><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></math> is a <strong>layer</strong> (§4.1), and this bottom-to-top evaluation is the <strong>forward pass</strong>.
+        </p>
+        <p>
+          Now reverse direction (leaving the evaluation point implicit to keep notation light, following Fleuret). Treating gradients as column vectors of the same dimension as the variable differentiated, let <math><mrow><msub><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>∣</mo><mi>x</mi></mrow></msub></mrow></math> and <math><mrow><msub><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>∣</mo><mi>w</mi></mrow></msub></mrow></math> denote the Jacobians of <math><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></math> with respect to its input <math><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup></math> and its layer parameters <math><msub><mi>w</mi><mi>d</mi></msub></math>. Starting from the loss gradient at the output <math><mrow><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>D</mi><mo>)</mo></mrow></msup></mrow></msub><mo>=</mo><mo>∇</mo><msub><mi>L</mi><mrow><mo>∣</mo><mi>x</mi></mrow></msub></mrow></math>, the chain rule gives two local products at every layer <math><mrow><mi>d</mi><mo>=</mo><mi>D</mi><mo>,</mo><mo>…</mo><mo>,</mo><mn>1</mn></mrow></math>:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup></mrow></msub>
+            <mo>=</mo>
+            <msubsup><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>∣</mo><mi>x</mi></mrow><mo>⊤</mo></msubsup>
+            <mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></mrow></msub><mtext>,</mtext>
+            <mspace width="2em"></mspace>
+            <mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><msub><mi>w</mi><mi>d</mi></msub></mrow></msub>
+            <mo>=</mo>
+            <msubsup><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>∣</mo><mi>w</mi></mrow><mo>⊤</mo></msubsup>
+            <mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></mrow></msub><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <figure class="figure-card" id="fig-backprop">
+          <svg viewBox="0 0 600 225" width="600" height="225" role="img" aria-label="Forward and backward pass diagram across a single layer f^(d) showing transposed Jacobian products">
+            <defs>
+              <marker id="bp-black" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                <path d="M1,1.5 L8.5,5 L1,8.5" fill="none" stroke="var(--text-primary)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+              <marker id="bp-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                <path d="M1,1.5 L8.5,5 L1,8.5" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+              <marker id="bp-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                <path d="M1,1.5 L8.5,5 L1,8.5" fill="none" stroke="var(--accent-warm)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+            </defs>
+
+            <!-- Forward Pass (Top, Black) -->
+            <text x="115" y="54" font-family="var(--font-math)" font-size="19" fill="var(--text-primary)" text-anchor="end">
+              <tspan font-style="italic">x</tspan><tspan dy="-7" font-size="12">(d−1)</tspan>
+            </text>
+            <line x1="132" y1="48" x2="452" y2="48" stroke="var(--text-primary)" stroke-width="3" marker-end="url(#bp-black)"/>
+            <text x="295" y="34" font-family="var(--font-math)" font-size="18" fill="var(--text-primary)" text-anchor="middle">
+              <tspan font-style="italic">f</tspan><tspan dy="-7" font-size="12">(d)</tspan><tspan dy="7">(· ; </tspan><tspan font-style="italic">w</tspan><tspan dy="4" font-size="12">d</tspan><tspan dy="-4">)</tspan>
+            </text>
+            <text x="470" y="54" font-family="var(--font-math)" font-size="19" fill="var(--text-primary)" text-anchor="start">
+              <tspan font-style="italic">x</tspan><tspan dy="-7" font-size="12">(d)</tspan>
+            </text>
+
+            <!-- Backward Pass: Activation Gradient (Middle, Blue) -->
+            <text x="115" y="120" font-family="var(--font-math)" font-size="19" fill="var(--text-primary)" text-anchor="end">
+              ∇ℓ<tspan dy="5" font-size="12">|x^(d−1)</tspan>
+            </text>
+            <line x1="452" y1="112" x2="136" y2="112" stroke="var(--accent)" stroke-width="3" marker-end="url(#bp-blue)"/>
+            <text x="295" y="96" font-family="var(--font-math)" font-size="17" fill="var(--accent)" text-anchor="middle">
+              <tspan font-style="italic">J</tspan><tspan dy="-7" font-size="11">⊤</tspan><tspan dy="11" dx="-7" font-size="12">f^(d)|x</tspan><tspan dy="-4"> ×</tspan>
+            </text>
+            <text x="470" y="120" font-family="var(--font-math)" font-size="19" fill="var(--text-primary)" text-anchor="start">
+              ∇ℓ<tspan dy="5" font-size="12">|x^(d)</tspan>
+            </text>
+
+            <!-- Backward Pass: Parameter Gradient Branch (Bottom, Red) -->
+            <path d="M 452,122 L 295,122 L 295,184" fill="none" stroke="var(--accent-warm)" stroke-width="3" marker-end="url(#bp-red)"/>
+            <text x="310" y="160" font-family="var(--font-math)" font-size="17" fill="var(--accent-warm)" text-anchor="start">
+              <tspan font-style="italic">J</tspan><tspan dy="-7" font-size="11">⊤</tspan><tspan dy="11" dx="-7" font-size="12">f^(d)|w</tspan><tspan dy="-4"> ×</tspan>
+            </text>
+            <text x="295" y="212" font-family="var(--font-math)" font-size="19" fill="var(--text-primary)" text-anchor="middle">
+              ∇ℓ<tspan dy="5" font-size="12">|w_d</tspan>
+            </text>
+          </svg>
+          <figcaption>
+            <strong>Figure 3.3 (Backpropagation Across Layer <math><mi>d</mi></math>):</strong> The <em>forward pass</em> (top, dark arrow) evaluates <math><mrow><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>=</mo><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>(</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>;</mo><msub><mi>w</mi><mi>d</mi></msub><mo>)</mo></mrow></math> in order <math><mrow><mi>d</mi><mo>=</mo><mn>1</mn><mo>→</mo><mi>D</mi></mrow></math>. The <em>backward pass</em> propagates the incoming loss sensitivity <math><mrow><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></mrow></msub></mrow></math> backward to the previous layer's activations via <math><mrow><msubsup><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>∣</mo><mi>x</mi></mrow><mo>⊤</mo></msubsup></mrow></math> (blue) and branches downward to obtain the layer's parameter gradient via <math><mrow><msubsup><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>∣</mo><mi>w</mi></mrow><mo>⊤</mo></msubsup></mrow></math> (red).
+          </figcaption>
+        </figure>
+
+        <p>
+          This recursive reverse-mode sweep computing activation and parameter gradients is the <strong>backward pass</strong>; pairing it with gradient-descent parameter updates is called <strong>backpropagation</strong>.
+        </p>
+
+        <div class="callout callout--sharpen">
+          <p class="callout__title">Why Backpropagation Never Materializes Full Jacobian Matrices (Vector-Jacobian Products)</p>
+          <p>
+            A critical practical insight: if an intermediate image feature tensor <math><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></math> contains <math><mrow><msup><mn>10</mn><mn>6</mn></msup></mrow></math> floats, its full Jacobian matrix <math><mrow><msub><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>∣</mo><mi>x</mi></mrow></msub></mrow></math> would have <math><mrow><msup><mn>10</mn><mn>6</mn></msup><mo>×</mo><msup><mn>10</mn><mn>6</mn></msup><mo>=</mo><msup><mn>10</mn><mn>12</mn></msup></mrow></math> entries—<strong>4 Terabytes in FP32</strong> for a single layer! Thankfully, Figure 3.3 never needs the matrix <math><mi>J</mi></math> by itself—it only ever needs the <strong>Vector-Jacobian Product (VJP)</strong> <math><mrow><msup><mi>J</mi><mo>⊤</mo></msup><mi>g</mi></mrow></math> applied to the incoming vector <math><mrow><mi>g</mi><mo>=</mo><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></mrow></msub></mrow></math>:
+          </p>
+          <ul>
+            <li>For an elementwise activation <math><mrow><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup><mo>=</mo><mi>σ</mi><mo>(</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>)</mo></mrow></math>, <math><mi>J</mi></math> is diagonal, so <math><mrow><msup><mi>J</mi><mo>⊤</mo></msup><mi>g</mi><mo>=</mo><msup><mi>σ</mi><mo>′</mo></msup><mo>(</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>)</mo><mo>⊙</mo><mi>g</mi></mrow></math>—a single fast elementwise multiply!</li>
+            <li>For a batched linear layer <math><mrow><mi>Y</mi><mo>=</mo><mi>X</mi><msup><mi>W</mi><mo>⊤</mo></msup></mrow></math> (<math><mrow><mi>X</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>B</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math>, <math><mrow><mi>W</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><msup><mi>D</mi><mo>′</mo></msup><mo>×</mo><mi>D</mi></mrow></msup></mrow></math>) with incoming gradient <math><mrow><mi>G</mi><mo>=</mo><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>Y</mi></mrow></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>B</mi><mo>×</mo><msup><mi>D</mi><mo>′</mo></msup></mrow></msup></mrow></math>, the two VJPs collapse directly into two standard matrix multiplications: <math><mrow><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>X</mi></mrow></msub><mo>=</mo><mi>G</mi><mi>W</mi></mrow></math> and <math><mrow><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>W</mi></mrow></msub><mo>=</mo><msup><mi>G</mi><mo>⊤</mo></msup><mi>X</mi></mrow></math>!</li>
+          </ul>
+        </div>
+
+        <p>
+          In daily practice, researchers never code backward passes by hand. Frameworks implement dynamic reverse-mode automatic differentiation—most famously <strong>Autograd</strong> [Baydin et al., 2015]—which records a directed acyclic graph of elementary tensor operations on the fly as ordinary imperative code (complete with Python loops and conditionals) executes the forward pass, and then traverses that recorded graph backward to evaluate gradients of any scalar with respect to any upstream tensor automatically.
+        </p>
+
+        <h3 id="backprop-resources">Resource Usage, Checkpointing, and Vanishing Gradients</h3>
+        <p>
+          Inspecting the linear-layer VJP equations (<math><mrow><mi>Y</mi><mo>=</mo><mi>X</mi><msup><mi>W</mi><mo>⊤</mo></msup></mrow></math> forward vs. <math><mrow><mi>G</mi><mi>W</mi></mrow></math> and <math><mrow><msup><mi>G</mi><mo>⊤</mo></msup><mi>X</mi></mrow></math> backward) immediately unlocks two fundamental systems laws of deep learning:
+        </p>
+        <ol>
+          <li>
+            <strong>Computational cost (~3× forward):</strong> Because dense linear operations dominate total FLOPs, and each linear layer executes <strong>one</strong> matrix product during the forward pass (<math><mrow><mn>2</mn><mi>B</mi><mi>D</mi><msup><mi>D</mi><mo>′</mo></msup></mrow></math> FLOPs) versus <strong>two</strong> matrix products of identical FLOP count during the backward pass (<math><mrow><mi>G</mi><mi>W</mi></mrow></math> and <math><mrow><msup><mi>G</mi><mo>⊤</mo></msup><mi>X</mi></mrow></math>), <strong>the backward pass costs roughly 2× the forward pass</strong>—making one complete forward+backward training step roughly <strong>3× as expensive</strong> as inference! (This is the origin of the famous <math><mrow><mi>C</mi><mo>≈</mo><mn>6</mn><mi>N</mi><mi>D</mi></mrow></math> FLOP rule for Transformer training: <math><mrow><mn>2</mn><mi>N</mi></mrow></math> FLOPs/token forward + <math><mrow><mn>4</mn><mi>N</mi></mrow></math> FLOPs/token backward.)
+          </li>
+          <li>
+            <strong>Activation memory (<math><mrow><mi>O</mi><mo>(</mo><mn>1</mn><mo>)</mo></mrow></math> in inference vs. <math><mrow><mi>O</mi><mo>(</mo><mi>D</mi><mo>)</mo></mrow></math> in training):</strong> During pure inference, as soon as <math><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></math> is computed, buffer <math><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup></math> can be discarded immediately—so inference activation memory equals only that of the single most demanding layer. During training, however, computing <math><mrow><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>W</mi></mrow></msub><mo>=</mo><msup><mi>G</mi><mo>⊤</mo></msup><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup></mrow></math> and non-linear derivatives <math><mrow><msup><mi>σ</mi><mo>′</mo></msup><mo>(</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>)</mo></mrow></math> on the way back down requires <strong>stashing every layer's forward activations <math><mrow><msup><mi>x</mi><mrow><mo>(</mo><mn>0</mn><mo>)</mo></mrow></msup><mo>,</mo><mo>…</mo><mo>,</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>D</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup></mrow></math> in GPU VRAM</strong>! Activation memory therefore grows <strong>linearly with depth <math><mi>D</mi></math></strong> (and batch size <math><mi>B</mi></math>). When VRAM runs tight, we can trade extra compute for lower memory either via <strong>reversible layers</strong> [Gomez et al., 2017] (invertible residual blocks that algebraically reconstruct <math><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></msup></math> from <math><msup><mi>x</mi><mrow><mo>(</mo><mi>d</mi><mo>)</mo></mrow></msup></math> during backward) or via <strong>activation checkpointing</strong> [Chen et al., 2016], which saves activations at only a sparse subset of boundary layers (e.g., every <math><msqrt><mi>D</mi></msqrt></math> layers) and recomputes intermediate activations on the fly via short local forward passes during backpropagation.
+          </li>
+        </ol>
+
+        <p>
+          Unrolling the backward recursion all the way to the first layer reveals deep learning's central historical pathology:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><msup><mi>x</mi><mrow><mo>(</mo><mn>0</mn><mo>)</mo></mrow></msup></mrow></msub>
+            <mo>=</mo>
+            <msubsup><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mn>1</mn><mo>)</mo></mrow></msup><mo>∣</mo><mi>x</mi></mrow><mo>⊤</mo></msubsup>
+            <msubsup><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mn>2</mn><mo>)</mo></mrow></msup><mo>∣</mo><mi>x</mi></mrow><mo>⊤</mo></msubsup>
+            <mo>⋯</mo>
+            <msubsup><mi>J</mi><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>D</mi><mo>)</mo></mrow></msup><mo>∣</mo><mi>x</mi></mrow><mo>⊤</mo></msubsup>
+            <mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><msup><mi>x</mi><mrow><mo>(</mo><mi>D</mi><mo>)</mo></mrow></msup></mrow></msub><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Multiplying <math><mi>D</mi></math> Jacobians in series behaves like compound interest: if each operator scales gradient norms by <math><mrow><mi>α</mi><mo>&gt;</mo><mn>1</mn></mrow></math> (say <math><mrow><mn>1.2</mn></mrow></math>), across <math><mrow><mi>D</mi><mo>=</mo><mn>60</mn></mrow></math> layers gradients blow up by <math><mrow><msup><mn>1.2</mn><mn>60</mn></msup><mo>≈</mo><mn>56,000</mn></mrow></math>; if each scales by <math><mrow><mi>α</mi><mo>=</mo><mn>0.7</mn></mrow></math>, they shrink by <math><mrow><msup><mn>0.7</mn><mn>60</mn></msup><mo>≈</mo><mn>5</mn><mo>×</mo><msup><mn>10</mn><mrow><mo>−</mo><mn>10</mn></mrow></msup></mrow></math>!
+        </p>
+        <ul>
+          <li><strong>Exploding gradients</strong> are routinely contained via <strong>gradient norm clipping</strong> [Pascanu et al., 2013]: whenever the global gradient norm <math><mrow><mo>‖</mo><mi>g</mi><mo>‖</mo></mrow></math> exceeds a fixed threshold <math><mi>τ</mi></math>, rescale <math><mrow><mi>g</mi><mo>←</mo><mi>τ</mi><mspace width="0.15em"></mspace><mi>g</mi><mo>/</mo><mo>‖</mo><mi>g</mi><mo>‖</mo></mrow></math> to preserve direction while capping step length.</li>
+          <li><strong>Vanishing gradients</strong> [Glorot and Bengio, 2010] are far more insidious: exponential decay either freezes early layers near random initialization or, in its milder form, forces early and late layers to evolve at wildly mismatched speeds, destroying their ability to co-adapt.</li>
+        </ul>
+
+        <div class="callout callout--modern">
+          <p class="callout__title">The Pivotal Paradigm Shift: Engineer Optimizable Models, Not Fancy Optimizers</p>
+          <p>
+            Pause on Fleuret's historical observation at the end of §3.4—it is arguably the single deepest lesson of modern deep learning. For decades, researchers tried to cure vanishing gradients by inventing intricate second-order or Hessian-aware generic optimization algorithms, which failed to scale to millions of parameters. Breakthrough progress arrived only when the field inverted the question: <strong>keep the optimizer simple (first-order SGD or Adam), and re-engineer the neural architectures themselves so gradients flow cleanly!</strong> Variance-preserving random initialization, non-saturating rectifiers (ReLU/GELU), normalizing layers (BatchNorm/LayerNorm), and residual skip connections (all detailed in Chapter 4) exist specifically to make hundred-layer compositions effortlessly optimizable.
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="value-of-depth">3.5 The Value of Depth</h2>
+        <p>
+          Why go to such lengths to train deep compositions <math><mrow><msup><mi>f</mi><mrow><mo>(</mo><mi>D</mi><mo>)</mo></mrow></msup><mo>∘</mo><mo>⋯</mo><mo>∘</mo><msup><mi>f</mi><mrow><mo>(</mo><mn>1</mn><mo>)</mo></mrow></msup></mrow></math> when Cybenko's classical universal approximation theorem (§5.1) states that even a single wide hidden layer can approximate any continuous function? Because in practice, composing simple layers lets local, gradual gradient steps orchestrate a remarkably sophisticated <strong>hierarchical co-adaptation</strong> of coordinate transformations.
+        </p>
+        <p>
+          Following Fleuret's Figure 3.4, consider a toy deep network <math><mrow><msup><mi>ℝ</mi><mn>2</mn></msup><mo>→</mo><msup><mi>ℝ</mi><mn>2</mn></msup></mrow></math> stacking <math><mrow><mi>D</mi><mo>=</mo><mn>8</mn></mrow></math> layers—each multiplying its 2D input by a <math><mrow><mn>2</mn><mo>×</mo><mn>2</mn></mrow></math> matrix (plus bias) and applying <math><mi>tanh</mi></math> component-wise—followed by a final affine linear classifier. Trained end-to-end with SGD and cross-entropy on two tightly intertwined spiral point clouds that no straight line could ever separate in input space (<math><mrow><mi>d</mi><mo>=</mo><mn>0</mn></mrow></math>), the eight tiny <math><mrow><mn>2</mn><mo>×</mo><mn>2</mn></mrow></math> matrices co-adapt so each layer progressively stretches, shears, and saturates the coordinate grid until, at <math><mrow><mi>d</mi><mo>=</mo><mn>8</mn></mrow></math>, the blue and red manifolds are completely unrolled on opposite sides of a straight hyperplane! Step through <math><mrow><mi>d</mi><mo>=</mo><mn>0</mn><mo>→</mo><mn>8</mn></mrow></math> in the interactive visualizer below:
+        </p>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 2: DEEP SPACE-WARPING VISUALIZER -->
+        <section class="sandbox" id="warping-lab" aria-label="Interactive Deep Space-Warping Visualizer (Figure 3.4)">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Layer-by-Layer Space Warping (<math><mrow><msup><mi>ℝ</mi><mn>2</mn></msup><mo>→</mo><msup><mi>ℝ</mi><mn>2</mn></msup></mrow></math>, <math><mrow><mi>d</mi><mo>=</mo><mn>0</mn><mo>…</mo><mn>8</mn></mrow></math>)</h3>
+            <span class="sandbox__hint">Watch composed <math><mrow><mn>2</mn><mo>×</mo><mn>2</mn><mo>+</mo><mi>tanh</mi></mrow></math> layers untangle intertwined spirals for a linear cut</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Layer depth quick controls">
+            <button type="button" class="preset-btn" id="btn-warp-play" aria-pressed="false">▶ Animate d = 0 → 8</button>
+            <button type="button" class="preset-btn" data-warp-d="0" aria-pressed="true">d = 0 (Input)</button>
+            <button type="button" class="preset-btn" data-warp-d="2" aria-pressed="false">d = 2</button>
+            <button type="button" class="preset-btn" data-warp-d="4" aria-pressed="false">d = 4</button>
+            <button type="button" class="preset-btn" data-warp-d="6" aria-pressed="false">d = 6</button>
+            <button type="button" class="preset-btn" data-warp-d="8" aria-pressed="false">d = 8 (Linearly Separable!)</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="warp-canvas" class="sandbox__canvas" style="cursor: default;"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Active Layer Depth</span>
+              <span class="metric-box__value" id="warp-met-layer">d = 0 (Input)</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Best Linear Probe Accuracy</span>
+              <span class="metric-box__value" id="warp-met-acc">62.5%</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Binary Cross-Entropy</span>
+              <span class="metric-box__value" id="warp-met-loss">0.642</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Stage Action</span>
+              <span class="metric-box__value" id="warp-met-op" style="font-size: 0.82rem;">Raw intertwined 2D input</span>
+            </div>
+          </div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Continuous Depth Slider (<math><mrow><mi>d</mi><mo>∈</mo><mo>[</mo><mn>0</mn><mo>,</mo><mn>8</mn><mo>]</mo></mrow></math> — drag slowly to see each fold!)</span>
+                <span class="control-group__val" id="val-warp-depth">d = 0.00</span>
+              </span>
+              <input type="range" id="ctrl-warp-depth" min="0" max="8" step="0.04" value="0">
+            </label>
+          </div>
+        </section>
+
+        <p>
+          As vivid as this 2D experiment is, Fleuret cautions that it is <strong>partially misleading in an encouraging way</strong>: squeezing every intermediate layer into <math><msup><mi>ℝ</mi><mn>2</mn></msup></math> purely so we can plot it on paper forces the network to unknot two curves inside a cramped plane without tearing space! Real deep models lift inputs into <strong>high-dimensional internal representations</strong> (hundreds or thousands of channels), providing vast extra degrees of freedom—just as two tangled loops of string trapped flat on a tabletop lift apart effortlessly the moment you can move one into a third dimension.
+        </p>
+        <p>
+          Both twenty years of empirical wins—requiring tens to hundreds of layers in residual networks (§5.2) and Transformers (§5.3)—and rigorous theory confirm depth's advantage: <strong>Telgarsky [2016]</strong> proved that for a fixed parameter or compute budget, deeper ReLU networks construct functions whose oscillatory/piecewise-linear complexity grows <em>exponentially</em> with depth <math><mi>D</mi></math>, requiring exponentially many neurons to match with a shallow architecture.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="training-protocols">3.6 Training Protocols</h2>
+        <p>
+          Turning backpropagation and SGD into reliable generalization on unseen data requires disciplined experimental hygiene. Because empirical loss on the <strong>training set</strong> can drop purely via memorization (§1.3), every project splits data into at least two—and almost always three—strictly disjoint partitions:
+        </p>
+        <ol>
+          <li><strong>Training set:</strong> Fed into SGD/Adam to optimize the trainable weights <math><mi>w</mi></math>.</li>
+          <li><strong>Validation set:</strong> Held out from gradient updates, but queried repeatedly to tune <strong>hyper-parameters</strong> (architecture depth/width, learning rate <math><mi>η</mi></math>, weight decay <math><mi>λ</mi></math>) and choose the best checkpoint.</li>
+          <li><strong>Test set:</strong> Locked in a vault and evaluated only at the end to measure unbiased real-world performance (since tuning hundreds of hyper-parameters against a validation set subtly "fits" to the validation set itself).</li>
+        </ol>
+        <p>
+          Training runs are classically measured in <strong>epochs</strong>, where one epoch equals one complete pass through every example in the training set (though massive web-scale LLM pre-training often runs for just 1 to a few epochs, tracking steps or tokens directly).
+        </p>
+
+        <figure class="figure-card" id="fig-overfitting">
+          <svg viewBox="0 0 620 245" width="620" height="245" role="img" aria-label="Training and validation loss curves across epochs showing the overfitting inflection point">
+            <!-- Axes -->
+            <line x1="72" y1="24" x2="72" y2="198" stroke="var(--border-strong)" stroke-width="1.8"/>
+            <line x1="72" y1="198" x2="576" y2="198" stroke="var(--border-strong)" stroke-width="1.8"/>
+            <text x="38" y="116" font-family="var(--font-sans)" font-size="13" font-weight="600" fill="var(--text-secondary)" text-anchor="middle">Loss</text>
+            <text x="324" y="226" font-family="var(--font-sans)" font-size="13" font-weight="600" fill="var(--text-secondary)" text-anchor="middle">Number of epochs</text>
+
+            <!-- Vertical overfitting threshold line -->
+            <line x1="342" y1="24" x2="342" y2="198" stroke="var(--text-muted)" stroke-width="1.3" stroke-dasharray="4,4"/>
+            <text x="448" y="42" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--text-primary)" text-anchor="middle">Overfitting regime →</text>
+            <line x1="356" y1="50" x2="540" y2="50" stroke="var(--text-muted)" stroke-width="1.2"/>
+
+            <!-- Training loss (monotonically decreasing, warm red) -->
+            <path d="M 80,44 C 145,135 225,168 342,181 C 425,189 495,192 558,194" fill="none" stroke="var(--accent-warm)" stroke-width="2.8" stroke-linecap="round"/>
+            <text x="556" y="184" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--accent-warm)" text-anchor="end">Training</text>
+
+            <!-- Classical Validation loss U-curve (blue) -->
+            <path d="M 80,36 C 145,122 230,152 342,152 C 425,152 495,126 558,96" fill="none" stroke="var(--accent)" stroke-width="2.8" stroke-linecap="round"/>
+            <circle cx="342" cy="152" r="4.5" fill="var(--accent)"/>
+            <text x="556" y="86" font-family="var(--font-sans)" font-size="13" font-weight="700" fill="var(--accent)" text-anchor="end">Validation (classical)</text>
+
+            <!-- Modern over-parameterized validation curve hint (dashed green) -->
+            <path d="M 342,152 C 425,153 495,149 558,145" fill="none" stroke="var(--accent-green)" stroke-width="2" stroke-dasharray="5,4"/>
+            <text x="556" y="138" font-family="var(--font-sans)" font-size="11.5" font-weight="600" fill="var(--accent-green)" text-anchor="end">Large-scale / inductive bias</text>
+          </svg>
+          <figcaption>
+            <strong>Figure 3.5 (Training vs. Validation Loss Dynamics):</strong> Optimization monotonically drives down the <em>training loss</em> (red). On moderate-sized datasets, the <em>validation loss</em> (blue) reaches a minimum and then climbs once the model begins fitting idiosyncratic noise specific to the training set (<em>overfitting</em>). Paradoxically, heavily over-parameterized modern models trained on rich data often keep improving or plateau cleanly (dashed green) as architectural inductive bias dominates near-zero training loss [Belkin et al., 2018].
+          </figcaption>
+        </figure>
+
+        <p>
+          Figure 3.5 highlights both the classical textbook curve and one of modern deep learning's deepest surprises. Classical bias-variance theory predicts that models with vastly more parameters than necessary should catastrophically overfit. Yet in practice, <strong>very large models continue to improve as capacity and training progress</strong>! As analyzed by <strong>Belkin et al. [2018]</strong> (reconciling classical U-curves with the modern over-parameterized interpolating regime), once a model has ample capacity to achieve near-perfect fit on the training set, infinitely many parameter settings interpolate the data—and optimization becomes governed primarily by the <strong>inductive bias</strong> of the architecture and SGD, favoring smooth, minimum-norm representations rather than jagged memorization.
+        </p>
+
+        <h3>Learning Rate Schedules and Frontier Run Operations</h3>
+        <p>
+          Rather than holding <math><mi>η</mi></math> constant, almost every modern protocol specifies a <strong>learning rate schedule</strong> <math><msub><mi>η</mi><mi>n</mi></msub></math> across step <math><mi>n</mi></math>. The guiding geometric principle is two-phase: keep <math><msub><mi>η</mi><mi>n</mi></msub></math> <strong>initially large</strong> (often right after a short linear warmup that stabilizes Adam's early variance estimates) so iterates step briskly over rough terrain without getting trapped in poor, sharp local minima early; then <strong>gradually decay <math><msub><mi>η</mi><mi>n</mi></msub></math></strong> (e.g., via cosine annealing or step drops) so parameter updates stop bouncing off steep canyon walls and settle cleanly into the floor of narrow, well-generalizing valleys.
+        </p>
+        <p>
+          At the frontier, training a flagship foundation model can run continuously for <strong>months across thousands of GPUs at a financial cost of several million dollars</strong>. At that scale, hardware node failures and sudden gradient/loss spikes are routine operational hazards—training is rarely "fire-and-forget," instead involving vigilant telemetry monitoring and manual engineering interventions (rolling back to an earlier checkpoint before a divergence spike, skipping corrupted data batches, or adjusting the learning rate mid-flight).
+        </p>
+
+        <h3>Fine-Tuning Pre-Trained Models on Downstream Tasks</h3>
+        <p>
+          Because pre-training from scratch is so data- and compute-hungry, the dominant workflow across applied AI is <strong>fine-tuning</strong>: taking a <strong>pre-trained model</strong> optimized on a massive upstream dataset and running standard gradient-based training on a specialized <strong>downstream task</strong>—simply starting from the pre-trained weights <math><msub><mi>w</mi><mtext>pre</mtext></msub></math> instead of random initialization!
+        </p>
+        <p>
+          Fine-tuning wins on two fronts simultaneously: when downstream labeled data are scarce, statistical patterns learned on plentiful upstream data act as a powerful learned <strong>inductive bias</strong>; and reusing existing representations slashes compute cost by orders of magnitude. Two paradigms define modern practice:
+        </p>
+        <ul>
+          <li><strong>Computer Vision:</strong> Object detectors (§6.3) and semantic segmenters (§6.4) almost universally initialize their backbones from models pre-trained for classification on <strong>ImageNet</strong> [Deng et al., 2009] or web-scale image-text corpora.</li>
+          <li><strong>Large Language Models:</strong> Purely generative next-token models trained on raw internet text are transformed into helpful, conversational assistant models via supervised instruction fine-tuning and human-preference alignment (§7.1), with parameter-efficient adapter techniques like LoRA covered in Chapter 8.</li>
+        </ul>
+
+        <!-- ============================================================ -->
+        <h2 id="benefits-of-scale">3.7 The Benefits of Scale</h2>
+        <p>
+          Why has the entire AI industry raced toward ever-larger clusters and multi-trillion-token datasets? Because of a striking empirical discovery: test cross-entropy loss improves predictably as a smooth <strong>power law</strong> (a straight line on log-log axes!) across many orders of magnitude in compute, dataset size, and parameter count, provided none of the three bottlenecks the others.
+        </p>
+        <p>
+          In their landmark study of autoregressive Transformer language models, <strong>Kaplan et al. [2020]</strong> fitted three clean power-law scaling equations (Figure 3.6):
+        </p>
+
+        <math display="block">
+          <mrow>
+            <mi>L</mi><mo>(</mo><msub><mi>C</mi><mi>min</mi></msub><mo>)</mo><mo>=</mo><msup><mrow><mo>(</mo><mfrac><msub><mi>C</mi><mi>min</mi></msub><mrow><mn>2.3</mn><mo>⋅</mo><msup><mn>10</mn><mn>8</mn></msup></mrow></mfrac><mo>)</mo></mrow><mrow><mo>−</mo><mn>0.050</mn></mrow></msup><mtext>,</mtext>
+            <mspace width="1.2em"></mspace>
+            <mi>L</mi><mo>(</mo><mi>D</mi><mo>)</mo><mo>=</mo><msup><mrow><mo>(</mo><mfrac><mi>D</mi><mrow><mn>5.4</mn><mo>⋅</mo><msup><mn>10</mn><mn>13</mn></msup></mrow></mfrac><mo>)</mo></mrow><mrow><mo>−</mo><mn>0.095</mn></mrow></msup><mtext>,</mtext>
+            <mspace width="1.2em"></mspace>
+            <mi>L</mi><mo>(</mo><mi>N</mi><mo>)</mo><mo>=</mo><msup><mrow><mo>(</mo><mfrac><mi>N</mi><mrow><mn>8.8</mn><mo>⋅</mo><msup><mn>10</mn><mn>13</mn></msup></mrow></mfrac><mo>)</mo></mrow><mrow><mo>−</mo><mn>0.076</mn></mrow></msup><mtext>,</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          where <math><msub><mi>C</mi><mi>min</mi></msub></math> is compute in petaFLOP/s-days (<math><mrow><mn>1\text{ PF-day}</mn><mo>=</mo><msup><mn>10</mn><mn>15</mn></msup><mo>×</mo><mn>86,400</mn><mo>≈</mo><mn>8.64</mn><mo>×</mo><msup><mn>10</mn><mn>19</mn></msup><mtext> FLOPs</mtext></mrow></math>), <math><mi>D</mi></math> is dataset size in tokens, and <math><mi>N</mi></math> is non-embedding parameter count.
+        </p>
+
+        <figure class="figure-card" id="fig-scaling-laws">
+          <svg viewBox="0 0 680 230" width="680" height="230" role="img" aria-label="Three log-log scaling law plots from Kaplan et al. 2020 showing test loss vs compute, dataset tokens, and model parameters">
+            <!-- Panel 1: Compute -->
+            <g transform="translate(44, 18)">
+              <rect x="0" y="0" width="172" height="162" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <!-- Individual suboptimal run curves -->
+              <g stroke="var(--accent)" stroke-opacity="0.28" stroke-width="1.2" fill="none">
+                <path d="M 14,8 Q 28,28 38,40"/>
+                <path d="M 32,8 Q 48,38 62,56"/>
+                <path d="M 52,8 Q 70,48 88,74"/>
+                <path d="M 74,8 Q 95,62 114,92"/>
+                <path d="M 98,8 Q 120,76 140,110"/>
+              </g>
+              <!-- Envelope power law -->
+              <line x1="8" y1="18" x2="164" y2="142" stroke="var(--accent-amber)" stroke-width="2.5" stroke-dasharray="5,3"/>
+              <text x="86" y="182" font-family="var(--font-sans)" font-size="11" font-weight="600" fill="var(--text-primary)" text-anchor="middle">Compute (PF/s-day)</text>
+              <text x="8" y="198" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)">10⁻⁹</text>
+              <text x="86" y="198" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="middle">10⁻⁴</text>
+              <text x="164" y="198" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">10¹</text>
+              <text x="-8" y="18" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">7</text>
+              <text x="-8" y="84" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">4</text>
+              <text x="-8" y="156" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">2</text>
+              <text x="-26" y="84" font-family="var(--font-sans)" font-size="11.5" font-weight="600" fill="var(--text-secondary)" text-anchor="middle" transform="rotate(-90 -26 84)">Test loss</text>
+              <text x="86" y="153" font-family="var(--font-mono)" font-size="9.2" fill="var(--accent-amber)" text-anchor="middle">L ∝ C⁻⁰·⁰⁵⁰</text>
+            </g>
+
+            <!-- Panel 2: Dataset size (tokens) -->
+            <g transform="translate(264, 18)">
+              <rect x="0" y="0" width="172" height="162" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <line x1="14" y1="20" x2="158" y2="144" stroke="var(--text-muted)" stroke-width="1.5"/>
+              <g fill="var(--accent)">
+                <circle cx="20" cy="24" r="2.8"/><circle cx="46" cy="48" r="2.8"/><circle cx="74" cy="72" r="2.8"/>
+                <circle cx="102" cy="96" r="2.8"/><circle cx="130" cy="121" r="2.8"/><circle cx="154" cy="141" r="2.8"/>
+              </g>
+              <text x="86" y="182" font-family="var(--font-sans)" font-size="11" font-weight="600" fill="var(--text-primary)" text-anchor="middle">Dataset size (tokens)</text>
+              <text x="52" y="198" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="middle">10⁸</text>
+              <text x="136" y="198" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="middle">10⁹</text>
+              <text x="-6" y="22" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">4.2</text>
+              <text x="-6" y="86" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">3.4</text>
+              <text x="-6" y="152" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">2.7</text>
+              <text x="92" y="24" font-family="var(--font-mono)" font-size="9.2" fill="var(--accent)" text-anchor="middle">L ∝ D⁻⁰·⁰⁹⁵</text>
+            </g>
+
+            <!-- Panel 3: Parameters -->
+            <g transform="translate(484, 18)">
+              <rect x="0" y="0" width="172" height="162" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+              <line x1="14" y1="18" x2="158" y2="146" stroke="var(--text-muted)" stroke-width="1.5"/>
+              <g fill="var(--accent)">
+                <circle cx="18" cy="21" r="2.8"/><circle cx="42" cy="43" r="2.8"/><circle cx="66" cy="64" r="2.8"/>
+                <circle cx="90" cy="86" r="2.8"/><circle cx="114" cy="107" r="2.8"/><circle cx="138" cy="128" r="2.8"/><circle cx="154" cy="142" r="2.8"/>
+              </g>
+              <text x="86" y="182" font-family="var(--font-sans)" font-size="11" font-weight="600" fill="var(--text-primary)" text-anchor="middle">Parameters (N)</text>
+              <text x="38" y="198" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="middle">10⁵</text>
+              <text x="94" y="198" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="middle">10⁷</text>
+              <text x="150" y="198" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="middle">10⁹</text>
+              <text x="-6" y="22" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">5.6</text>
+              <text x="-6" y="86" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">4.0</text>
+              <text x="-6" y="150" font-family="var(--font-mono)" font-size="9.5" fill="var(--text-muted)" text-anchor="end">2.4</text>
+              <text x="98" y="24" font-family="var(--font-mono)" font-size="9.2" fill="var(--accent)" text-anchor="middle">L ∝ N⁻⁰·⁰⁷⁶</text>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figure 3.6 (Neural Scaling Laws, adapted from Kaplan et al. [2020]):</strong> Language-model test cross-entropy loss follows straight-line power laws on log-log axes across orders of magnitude in compute <math><msub><mi>C</mi><mi>min</mi></msub></math> (left, dashed lower Pareto envelope across individual model runs), dataset tokens <math><mi>D</mi></math> (middle), and parameter count <math><mi>N</mi></math> (right), provided model size and data grow in tandem so neither bottlenecks training.
+          </figcaption>
+        </figure>
+
+        <p>
+          Riding these scaling laws into the multi-billion-sample regime is made possible by three interlocking properties of deep learning: architectures scale modularly (simply add layers or widen channels); matrix computations distribute cleanly across parallel accelerators; and <strong>mini-batch SGD touches only a tiny slice of data at any instant</strong>, allowing training on multi-terabyte datasets orders of magnitude larger than GPU memory.
+        </p>
+        <p>
+          Across domains, typical <strong>computer vision models</strong> span <math><mrow><mn>10</mn><mtext>–</mtext><mn>100</mn><mtext> million</mtext></mrow></math> trainable parameters and consume <math><mrow><msup><mn>10</mn><mn>18</mn></msup><mtext>–</mtext><msup><mn>10</mn><mn>19</mn></msup><mtext> FLOPs</mtext></mrow></math> to train [He et al., 2015; Sevilla et al., 2022], whereas <strong>Large Language Models (LLMs)</strong>—as of 2024 the most capable general models (§5.3, §7.1)—span from <math><mrow><mn>100</mn><mtext> million</mtext></mrow></math> to <strong>hundreds of billions of parameters</strong> and require <math><mrow><msup><mn>10</mn><mn>20</mn></msup><mtext>–</mtext><msup><mn>10</mn><mn>24</mn></msup><mo>+</mo><mtext> FLOPs</mtext></mrow></math> across large multi-GPU clusters [Devlin et al., 2018; Brown et al., 2020; Chowdhery et al., 2022; Sevilla et al., 2022].
+        </p>
+        <p>
+          Feeding models at that scale cannot rely on painstaking human ground-truth labeling, which is prohibitively expensive beyond moderate sizes (compare Cityscape's 25K finely segmented street scenes in Table 3.1 to LAION-5B!). Instead, frontier training harvests massive internet datasets with minimal curation, frequently pairing naturally co-occurring modalities—such as web images with their surrounding alt-text captions, or video frames with audio tracks—for large-scale supervision.
+        </p>
+
+        <div class="table-wrap" id="table-datasets">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Dataset</th>
+                <th>Domain</th>
+                <th>Year</th>
+                <th>Scale (Images or Book Equiv.*)</th>
+                <th>Storage Size</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>ImageNet</strong></td>
+                <td>Vision (curated classes)</td>
+                <td>2012</td>
+                <td>1.2M images</td>
+                <td>150 Gb</td>
+              </tr>
+              <tr>
+                <td><strong>Cityscape</strong></td>
+                <td>Vision (pixel segmentation)</td>
+                <td>2016</td>
+                <td>25K images</td>
+                <td>60 Gb</td>
+              </tr>
+              <tr>
+                <td><strong>LAION-5B</strong></td>
+                <td>Vision–Text (web pairs)</td>
+                <td>2022</td>
+                <td>5.8B images</td>
+                <td>240 Tb</td>
+              </tr>
+              <tr>
+                <td><strong>WMT-18-de-en</strong></td>
+                <td>Text (translation)</td>
+                <td>2018</td>
+                <td>14M books</td>
+                <td>8 Gb</td>
+              </tr>
+              <tr>
+                <td><strong>The Pile</strong></td>
+                <td>Text (curated LLM mix)</td>
+                <td>2020</td>
+                <td>1.6B books</td>
+                <td>825 Gb</td>
+              </tr>
+              <tr>
+                <td><strong>OSCAR</strong></td>
+                <td>Text (multilingual web)</td>
+                <td>2020</td>
+                <td>12B books</td>
+                <td>6 Tb</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p style="font-size: 0.84rem; color: var(--text-muted); margin-block-start: -0.9rem;">
+          <strong>Table 3.1:</strong> Representative public datasets across eras. *Following Fleuret, equivalent book counts assume 250 pages × 2,000 characters (500,000 characters) per book.
+        </p>
+
+        <figure class="figure-card" id="fig-training-costs">
+          <svg viewBox="0 0 650 320" width="650" height="320" role="img" aria-label="Landmark model training costs in FLOPs and A100 energy consumption from AlexNet (2012) to PaLM (2022)">
+            <!-- Plot frame: x from 2011.5 to 2023.2 -> [78..616], y log10(FLOP) from 17.2 to 24.9 -> [270..22] -->
+            <rect x="78" y="22" width="538" height="248" fill="var(--bg-canvas)" stroke="var(--border-strong)"/>
+
+            <!-- Grid lines for 10^18, 10^21, 10^24 and years 2015, 2020 -->
+            <g stroke="var(--border-subtle)" stroke-width="1">
+              <line x1="239" y1="22" x2="239" y2="270"/>
+              <line x1="469" y1="22" x2="469" y2="270"/>
+              <line x1="78" y1="244" x2="616" y2="244"/>
+              <line x1="78" y1="148" x2="616" y2="148"/>
+              <line x1="78" y1="51" x2="616" y2="51"/>
+            </g>
+
+            <!-- Energy dashed reference lines (16-bit A100 SXM) -->
+            <g stroke="var(--text-muted)" stroke-width="1.3" stroke-dasharray="5,4">
+              <line x1="78" y1="221" x2="616" y2="221"/>
+              <line x1="78" y1="124" x2="616" y2="124"/>
+              <line x1="78" y1="28" x2="616" y2="28"/>
+            </g>
+            <g font-family="var(--font-mono)" font-size="10.5" font-style="italic" fill="var(--text-secondary)">
+              <text x="86" y="216">1 kWh</text>
+              <text x="86" y="119">1 MWh</text>
+              <text x="86" y="24" dy="12">1 GWh</text>
+            </g>
+
+            <!-- Axes labels -->
+            <g font-family="var(--font-mono)" font-size="11" fill="var(--text-secondary)">
+              <text x="70" y="248" text-anchor="end">10¹⁸</text>
+              <text x="70" y="152" text-anchor="end">10²¹</text>
+              <text x="70" y="55" text-anchor="end">10²⁴</text>
+              <text x="239" y="288" text-anchor="middle">2015</text>
+              <text x="469" y="288" text-anchor="middle">2020</text>
+            </g>
+            <text x="24" y="146" font-family="var(--font-sans)" font-size="12.5" font-weight="600" fill="var(--text-primary)" text-anchor="middle" transform="rotate(-90 24 146)">Training cost (FLOP)</text>
+            <text x="347" y="308" font-family="var(--font-sans)" font-size="12.5" font-weight="600" fill="var(--text-primary)" text-anchor="middle">Year</text>
+
+            <!-- Vision models (blue = --accent) -->
+            <g fill="var(--accent)" font-family="var(--font-sans)" font-size="11" font-weight="600">
+              <circle cx="124" cy="254" r="4.5"/><text x="124" y="244" text-anchor="middle">AlexNet</text>
+              <circle cx="193" cy="216" r="4.5"/><text x="193" y="230" text-anchor="middle">VGG16</text>
+              <circle cx="239" cy="239" r="4.5"/><text x="239" y="253" text-anchor="middle">GoogLeNet</text>
+              <circle cx="239" cy="210" r="4.5"/><text x="239" y="201" text-anchor="middle">ResNet</text>
+              <circle cx="469" cy="115" r="4.5"/><text x="469" y="106" text-anchor="middle">ViT</text>
+              <circle cx="515" cy="118" r="4.5"/><text x="524" y="122" text-anchor="start">CLIP-ViT</text>
+            </g>
+
+            <!-- NLP models (red = --accent-warm) -->
+            <g fill="var(--accent-warm)" font-family="var(--font-sans)" font-size="11" font-weight="600">
+              <circle cx="331" cy="186" r="4.5"/><text x="331" y="177" text-anchor="middle">Transformer</text>
+              <circle cx="377" cy="202" r="4.5"/><text x="377" y="193" text-anchor="middle">GPT</text>
+              <circle cx="377" cy="164" r="4.5"/><text x="377" y="155" text-anchor="middle">BERT</text>
+              <circle cx="423" cy="143" r="4.5"/><text x="423" y="134" text-anchor="middle">GPT-2</text>
+              <circle cx="469" cy="70" r="4.5"/><text x="460" y="65" text-anchor="end">GPT-3</text>
+              <circle cx="561" cy="68" r="4.5"/><text x="561" y="59" text-anchor="middle">LaMDA</text>
+              <circle cx="561" cy="40" r="4.5"/><text x="552" y="37" text-anchor="end">PaLM</text>
+            </g>
+
+            <!-- Other / RL / Speech models (primary dark/light neutral) -->
+            <g fill="var(--text-primary)" font-family="var(--font-sans)" font-size="11" font-weight="600">
+              <circle cx="285" cy="141" r="4.5"/><text x="285" y="131" text-anchor="middle">AlphaGo</text>
+              <circle cx="331" cy="100" r="4.5"/><text x="331" y="90" text-anchor="middle">AlphaZero</text>
+              <circle cx="561" cy="96" r="4.5"/><text x="561" y="86" text-anchor="middle">Whisper</text>
+            </g>
+          </svg>
+          <figcaption>
+            <strong>Figure 3.7 (Exponential Growth of Landmark Training Compute, adapted from Sevilla et al. [2023]):</strong> Training FLOPs across Computer Vision (blue), Natural Language Processing (red), and RL/Audio (neutral), spanning over six orders of magnitude in a single decade (<math><msup><mn>10</mn><mn>18</mn></msup></math> to <math><mrow><mo>&gt;</mo><msup><mn>10</mn><mn>24</mn></msup></mrow></math> FLOPs). Dashed lines indicate equivalent electrical energy using 16-bit A100 SXM GPUs (for scale, total US electricity consumption in 2021 was <math><mrow><mn>3,920\text{ TWh}</mn><mo>=</mo><mn>3.92</mn><mo>×</mo><msup><mn>10</mn><mn>6</mn></msup><mtext> GWh</mtext></mrow></math>).
+          </figcaption>
+        </figure>
+
+        <!-- ============================================================ -->
+        <h2 id="parallel-training">3.8 Large-Scale Parallel Training</h2>
+        <p>
+          Once a model's memory footprint and <math><msup><mn>10</mn><mn>23</mn></msup></math>-FLOP training budget exceed what any single 80 GB GPU can hold or execute in a lifetime, training must be distributed across dozens to thousands of interconnected accelerators. Four complementary parallelism strategies form the modern distributed training playbook:
+        </p>
+
+        <div class="model-grid">
+          <div class="model-card">
+            <span class="model-card__tag">1 · Data Axis (Replicated)</span>
+            <h3>Distributed Data Parallelism (DDP)</h3>
+            <p>
+              Replicate the <em>entire</em> model on every GPU and feed each replica a disjoint slice of the mini-batch. During backward, GPUs exchange and average gradients via an <em>all-reduce</em> collective so every replica applies the identical update. Scales batch throughput linearly with device count, <strong>provided the full model + optimizer state fit inside one GPU</strong>.
+            </p>
+          </div>
+
+          <div class="model-card">
+            <span class="model-card__tag">2 · Sharded State [Zhao et al., 2023]</span>
+            <h3>Fully Sharded Data Parallelism (FSDP)</h3>
+            <p>
+              Partition parameters, gradients, and Adam states into disjoint <strong>shards</strong> (<math><mrow><mn>1</mn><mo>/</mo><mi>M</mi></mrow></math> per GPU). Just before a layer executes, GPUs <em>all-gather</em> its shards into the full weight tensor, compute the layer, and immediately free the non-owned shards! Max model size grows linearly with GPU count, overlapping extra interconnect traffic with compute.
+            </p>
+          </div>
+
+          <div class="model-card">
+            <span class="model-card__tag">3 · Depth Axis (Inter-Layer)</span>
+            <h3>Pipeline Parallelism</h3>
+            <p>
+              Assign consecutive blocks of entire layers to sequential GPUs (e.g., layers 1–20 on GPU 0, 21–40 on GPU 1), <strong>trading parameter communication for activation communication</strong> across stage boundaries using pipelined micro-batches.
+            </p>
+          </div>
+
+          <div class="model-card">
+            <span class="model-card__tag">4 · Width Axis (Intra-Layer)</span>
+            <h3>Tensor Parallelism</h3>
+            <p>
+              When even a single layer is too wide for one device, exploit <strong>block-matrix algebra</strong> to slice weight matrices across GPUs—e.g., splitting columns <math><mrow><mi>X</mi><mo>[</mo><msub><mi>W</mi><mn>1</mn></msub><mo>∣</mo><msub><mi>W</mi><mn>2</mn></msub><mo>]</mo><mo>=</mo><mo>[</mo><mi>X</mi><msub><mi>W</mi><mn>1</mn></msub><mo>∣</mo><mi>X</mi><msub><mi>W</mi><mn>2</mn></msub><mo>]</mo></mrow></math> or rows <math><mrow><msub><mi>Y</mi><mn>1</mn></msub><msub><mi>V</mi><mn>1</mn></msub><mo>+</mo><msub><mi>Y</mi><mn>2</mn></msub><msub><mi>V</mi><mn>2</mn></msub></mrow></math> combined via fast intra-node NVLink.
+            </p>
+          </div>
+        </div>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Widening the Math: The Famous "16 Bytes per Parameter" Training Rule</p>
+          <p>
+            Beginners often calculate: <em>"A 7-billion-parameter LLM in 16-bit precision (2 bytes/param) weighs 14 GB—why does training it crash an 80 GB GPU with Out-Of-Memory?"</em> Count every static tensor mixed-precision Adam must hold per parameter <math><mi>Ψ</mi></math>:
+          </p>
+          <ul>
+            <li><strong>16-bit Forward/Backward Weights:</strong> <math><mrow><mn>2</mn><mi>Ψ</mi></mrow></math> bytes (<code>BF16</code>/<code>FP16</code>)</li>
+            <li><strong>16-bit Gradients:</strong> <math><mrow><mn>2</mn><mi>Ψ</mi></mrow></math> bytes (<code>BF16</code>/<code>FP16</code>)</li>
+            <li><strong>32-bit Master Weights + Adam States (<math><mrow><mi>m</mi><mo>,</mo><mi>v</mi></mrow></math>):</strong> <math><mrow><mn>4</mn><mi>Ψ</mi></mrow></math> (master copy so tiny updates don't round to zero!) + <math><mrow><mn>4</mn><mi>Ψ</mi></mrow></math> (mean <math><mi>m</mi></math>) + <math><mrow><mn>4</mn><mi>Ψ</mi></mrow></math> (variance <math><mi>v</mi></math>) = <math><mrow><mn>12</mn><mi>Ψ</mi></mrow></math> bytes!</li>
+          </ul>
+          <p>
+            Total static training state = <strong><math><mrow><mn>16</mn><mi>Ψ</mi></mrow></math> bytes per parameter</strong> (before counting a single byte of activations!). For <math><mrow><mi>Ψ</mi><mo>=</mo><mn>7\text{B}</mn></mrow></math>, static state alone consumes <math><mrow><mn>7</mn><mo>×</mo><mn>16</mn><mo>=</mo><mn>112\text{ GB}</mn></mrow></math>, exceeding 80 GB even if you add 64 GPUs with DDP (because DDP replicates all 112 GB on every GPU!). Switch to <strong>FSDP</strong> across 8 GPUs and that static state shards cleanly to <math><mrow><mn>112</mn><mo>/</mo><mn>8</mn><mo>=</mo><mn>14\text{ GB}</mn></mrow></math> per GPU! Test any cluster configuration below:
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 3: PARALLEL TRAINING VRAM CALCULATOR -->
+        <section class="sandbox" id="vram-lab" aria-label="Interactive Single GPU vs DDP vs FSDP VRAM Calculator">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Distributed Training VRAM Budget (80 GB HBM GPUs)</h3>
+            <span class="sandbox__hint">Compare Mixed-Precision + Adam memory per GPU across Single, DDP &amp; FSDP</span>
+          </div>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 1rem; margin-block-end: 0.9rem;">
+            <div>
+              <div style="font-size: 0.74rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-block-end: 0.35rem;">Model Parameters (<math><mi>Ψ</mi></math>)</div>
+              <div class="sandbox__presets" style="margin-block-end: 0;" role="group" aria-label="Model parameter count">
+                <button type="button" class="preset-btn" data-params="1" aria-pressed="false">1B</button>
+                <button type="button" class="preset-btn" data-params="7" aria-pressed="true">7B</button>
+                <button type="button" class="preset-btn" data-params="30" aria-pressed="false">30B</button>
+                <button type="button" class="preset-btn" data-params="70" aria-pressed="false">70B</button>
+              </div>
+            </div>
+            <div>
+              <div style="font-size: 0.74rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-block-end: 0.35rem;">80 GB GPUs (<math><msub><mi>N</mi><mtext>GPU</mtext></msub></math>)</div>
+              <div class="sandbox__presets" style="margin-block-end: 0;" role="group" aria-label="Number of 80GB GPUs">
+                <button type="button" class="preset-btn" data-gpus="1" aria-pressed="false">1</button>
+                <button type="button" class="preset-btn" data-gpus="2" aria-pressed="false">2</button>
+                <button type="button" class="preset-btn" data-gpus="4" aria-pressed="false">4</button>
+                <button type="button" class="preset-btn" data-gpus="8" aria-pressed="true">8</button>
+                <button type="button" class="preset-btn" data-gpus="16" aria-pressed="false">16</button>
+                <button type="button" class="preset-btn" data-gpus="64" aria-pressed="false">64</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="vram-bars" class="bit-compare" style="margin-block: 0.6rem 0.9rem;"></div>
+
+          <div class="sandbox__legend" style="margin-block-end: 0.75rem;">
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent);"></span>BF16 Weights (2 B/p)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-warm);"></span>BF16 Gradients (2 B/p)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: var(--accent-green);"></span>FP32 Master + Adam m,v (12 B/p)</span>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Unsharded Model State</span>
+              <span class="metric-box__value" id="vram-met-unsharded">112.0 GB</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">DDP State / GPU</span>
+              <span class="metric-box__value" id="vram-met-ddp">112.0 GB (OOM)</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">FSDP Sharded State / GPU</span>
+              <span class="metric-box__value" id="vram-met-fsdp">14.0 GB</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Remaining VRAM for Activations</span>
+              <span class="metric-box__value" id="vram-met-headroom">65.1 GB / GPU</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="checkpoints">Quick Intuition Checkpoints</h2>
+
+        <details class="qa-card">
+          <summary>1. Why can't we train a neural classifier directly on the classification error rate instead of cross-entropy over softargmax logits?</summary>
+          <p>
+            Classification error counts discrete argmax mismatches—a piecewise-constant step function of the model weights <math><mi>w</mi></math>. Infinitesimal weight perturbations leave class rankings unchanged almost everywhere, yielding a gradient of literally <strong>zero</strong> (and undefined jumps right on decision boundaries). Cross-entropy over softargmax turns raw unbounded logits into smooth log-probabilities whose gradient <math><mrow><mover><mi>p</mi><mo>^</mo></mover><mo>−</mo><msub><mi>e</mi><mi>y</mi></msub></mrow></math> provides a continuous, scale-calibrated descent signal everywhere.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>2. Why can a causal autoregressive model compute all <math><mi>T</mi></math> next-token distributions in a single parallel pass during training, yet must run <math><mi>T</mi></math> sequential passes during generation?</summary>
+          <p>
+            During training, the entire ground-truth sequence <math><mrow><mo>(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mi>T</mi></msub><mo>)</mo></mrow></math> is already available up front, and causality guarantees that output logits <math><msub><mi>l</mi><mi>t</mi></msub></math> depend only on <math><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow></math>—so one parallel forward pass evaluates every prefix simultaneously without leaking future tokens. During generation, token <math><msub><mi>x</mi><mi>t</mi></msub></math> does not exist until we sample it from <math><msub><mi>l</mi><mi>t</mi></msub></math>, creating an unavoidable sequential data dependency <math><mrow><msub><mi>l</mi><mn>1</mn></msub><mo>→</mo><msub><mi>x</mi><mn>1</mn></msub><mo>→</mo><msub><mi>l</mi><mn>2</mn></msub><mo>→</mo><msub><mi>x</mi><mn>2</mn></msub><mo>→</mo><mo>⋯</mo></mrow></math>.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>3. Why does backward propagation cost ~2× the FLOPs of the forward pass, and why does training activation memory scale linearly with depth <math><mi>D</mi></math> while inference memory does not?</summary>
+          <p>
+            Each linear layer <math><mrow><mi>Y</mi><mo>=</mo><mi>X</mi><msup><mi>W</mi><mo>⊤</mo></msup></mrow></math> executes <strong>one</strong> matrix product going forward, but <strong>two</strong> matrix products going backward: <math><mrow><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>X</mi></mrow></msub><mo>=</mo><mo>(</mo><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>Y</mi></mrow></msub><mo>)</mo><mi>W</mi></mrow></math> to pass sensitivity upstream and <math><mrow><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>W</mi></mrow></msub><mo>=</mo><msup><mrow><mo>(</mo><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>Y</mi></mrow></msub><mo>)</mo></mrow><mo>⊤</mo></msup><mi>X</mi></mrow></math> to get weight gradients. Notice that <math><mrow><msup><mrow><mo>(</mo><mo>∇</mo><msub><mi>ℓ</mi><mrow><mo>∣</mo><mi>Y</mi></mrow></msub><mo>)</mo></mrow><mo>⊤</mo></msup><mi>X</mi></mrow></math> (as well as non-linear derivatives <math><mrow><msup><mi>σ</mi><mo>′</mo></msup><mo>(</mo><mi>X</mi><mo>)</mo></mrow></math>) explicitly requires that layer's forward input activation <math><mi>X</mi></math>! Inference discards each layer's activations immediately after computing the next, whereas standard training must keep all <math><mi>D</mi></math> layers' activations alive until the backward sweep reaches them (unless using reversible layers or activation checkpointing).
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>4. Why does Distributed Data Parallelism (DDP) fail with Out-Of-Memory on a 7B model using 8 × 80 GB GPUs, while Fully Sharded Data Parallelism (FSDP) succeeds with room to spare?</summary>
+          <p>
+            Mixed-precision training with Adam requires <math><mrow><mn>16\text{ bytes/parameter}</mn></mrow></math> (<math><mn>2</mn></math>B weights + <math><mn>2</mn></math>B gradients + <math><mn>12</mn></math>B FP32 master weights and Adam <math><mrow><mi>m</mi><mo>,</mo><mi>v</mi></mrow></math> moments), totaling <math><mrow><mn>112\text{ GB}</mn></mrow></math> for a 7B model. DDP replicates all <math><mrow><mn>112\text{ GB}</mn></mrow></math> on every single GPU regardless of how many GPUs you add. FSDP shards weights, gradients, and optimizer states across the 8 GPUs (<math><mrow><mn>14\text{ GB/GPU}</mn></mrow></math>), temporarily all-gathering only a single layer's weights during computation and releasing them immediately afterward.
+          </p>
+        </details>
+
+        <nav class="chapter-nav" aria-label="Chapter pagination">
+          <a href="02-efficient-computation.html">← Chapter 2 · Efficient Computation</a>
+          <a href="04-model-components.html">Next: Chapter 4 · Model Components →</a>
+        </nav>
+
+        <footer class="site-footer">
+          <p>
+            Adapted and expanded from Chapter 3 (pp. 25–58) of <em>The Little Book of Deep Learning</em> (v1.3) by François Fleuret (<a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">official PDF</a>). Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.
+          </p>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/ch03-widgets.js" defer></script>
+</body>
+</html>

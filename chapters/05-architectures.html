@@ -1,0 +1,1275 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Ch. 5 Architectures — The Little Book of Deep Learning</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+  <div class="progress-bar" aria-hidden="true">
+    <div id="progress-fill" class="progress-bar__fill"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="../index.html">
+        <span>← Contents</span>
+        <span class="brand__badge">Part II · Ch. 5</span>
+      </a>
+      <div class="topbar__controls">
+        <button type="button" id="theme-toggle" class="theme-btn">Theme: System</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell page-shell--with-toc">
+    <aside class="sidebar-toc" aria-label="Chapter sections">
+      <p class="sidebar-toc__title">On this page</p>
+      <ul class="sidebar-toc__list">
+        <li><a href="#design-tradeoffs">Architectural trade-offs</a></li>
+        <li><a href="#mlps">5.1 Multi-Layer Perceptrons</a></li>
+        <li><a href="#universal-approx">↳ Universal approximation &amp; depth</a></li>
+        <li><a href="#convnets">5.2 Convolutional networks</a></li>
+        <li><a href="#lenet">↳ LeNet, AlexNet &amp; VGG</a></li>
+        <li><a href="#resnets">↳ Residual networks &amp; bottlenecks</a></li>
+        <li><a href="#bottleneck-lab">Interactive: Bottleneck calculator</a></li>
+        <li><a href="#resnet50">↳ Downscaling &amp; ResNet-50</a></li>
+        <li><a href="#attention-models">5.3 Attention models</a></li>
+        <li><a href="#transformer-blocks">↳ Transformer sub-blocks &amp; Pre-LN</a></li>
+        <li><a href="#encoder-decoder">↳ Encoder-decoder Transformer</a></li>
+        <li><a href="#gpt">↳ Generative Pre-trained Transformer</a></li>
+        <li><a href="#vit">↳ Vision Transformer (ViT)</a></li>
+        <li><a href="#walkthrough-lab">Interactive: Shape &amp; parameter lab</a></li>
+        <li><a href="#checkpoints">Intuition checkpoints</a></li>
+      </ul>
+    </aside>
+
+    <main>
+      <article class="prose">
+        <div class="chapter-kicker">Part II: Deep Models · Chapter 5 (Fleuret pp. 101–118)</div>
+        <h1>Architectures</h1>
+        <p class="chapter-Lead">
+          Individual layers—linear projections, convolutions, normalizers, residual shortcuts, and attention operators—are only vocabulary. Deep learning achieves its power through <strong>architectures</strong>: complete computational blueprints engineered to balance <strong>ease of training</strong>, <strong>prediction accuracy</strong>, <strong>memory footprint</strong>, <strong>computational cost</strong>, and <strong>scalability</strong>.
+        </p>
+
+        <section class="calibration-card" aria-label="Chapter adaptation summary">
+          <div class="calibration-card__header">
+            <span>Full-Depth Edition · Chapter 5</span>
+            <span class="calibration-pill">All 9 Blueprints (Figs. 5.1–5.9) + Exact Shape Math</span>
+          </div>
+          <div class="calibration-card__grid">
+            <div>
+              <strong>Complete Book Coverage:</strong> Multi-Layer Perceptrons &amp; Cybenko's theorem, LeNet-like ConvNets, bottleneck &amp; downscaling residual blocks, full ResNet-50, Transformer sub-blocks, Encoder-Decoder Transformer, GPT, and Vision Transformer (ViT).
+            </div>
+            <div>
+              <strong>Widened Intuition:</strong> Why 1-hidden-layer universality still demands depth, exact <math><mrow><mi>O</mi><mo>(</mo><msup><mi>C</mi><mn>2</mn></msup><msup><mi>K</mi><mn>2</mn></msup><mo>)</mo></mrow></math> bottleneck algebra, Pre-LN vs. Post-LN gradient flow, and CNN vs. ViT inductive bias across dataset scales.
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="design-tradeoffs">How Domain Structure Shapes Architecture Design</h2>
+        <p>
+          Over the past three decades, deep learning has converged on a remarkably small canon of foundational architectures. Rather than inventing bespoke wiring for every dataset, practitioners assemble standardized, repeatable macro-blocks tailored to five competing engineering constraints:
+        </p>
+        <ul>
+          <li><strong>Ease of optimization:</strong> Can stochastic gradient descent propagate informative gradients across 50 or 100 layers without vanishing, exploding, or stalling?</li>
+          <li><strong>Predictive inductive bias:</strong> Does the wiring mirror the symmetries of the signal—such as 2D spatial translation in natural images or causal ordering in text—or deliberately relax those assumptions so massive datasets can dictate structure?</li>
+          <li><strong>Memory footprint:</strong> Do weights and saved forward-pass activations fit inside device DRAM (§2.1, §3.4)?</li>
+          <li><strong>Computational cost:</strong> Where do quadratic scaling walls hide—in channel count <math><msup><mi>C</mi><mn>2</mn></msup></math>, kernel area <math><msup><mi>K</mi><mn>2</mn></msup></math>, or sequence length <math><msup><mi>T</mi><mn>2</mn></msup></math>?</li>
+          <li><strong>Hardware scalability:</strong> Can the model grow cleanly from millions to hundreds of billions of parameters simply by repeating identical blocks across parallel GPUs (§3.7, §3.8)?</li>
+        </ul>
+        <p>
+          Throughout this chapter, every blueprint follows the visual grammar introduced in §4.1: <strong>signals flow upward</strong> from input <math><mi>X</mi></math> at the bottom to output <math><mi>Y</mi></math> or <math><mrow><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><mi>Y</mi><mo>)</mo></mrow></math> at the top; <strong>tinted boxes</strong> contain trainable parameters while <strong>neutral boxes</strong> denote parameter-free operations; <span style="color: var(--accent); font-family: var(--font-mono); font-size: 0.88em; font-weight: 600;">blue annotations</span> mark non-default hyperparameters; <strong>dashed frames</strong> with <math><mrow><mo>×</mo><mi>N</mi></mrow></math> indicate serial repetition with distinct learned weights per copy; and dimensions on the right track output tensor shapes whenever they change.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="mlps">5.1 Multi-Layer Perceptrons</h2>
+        <p>
+          The simplest deep architecture is the <strong>Multi-Layer Perceptron (MLP)</strong>: an alternating chain of <strong>fully connected (affine) layers</strong> (§4.2) and component-wise <strong>non-linear activation functions</strong> (§4.3). Without the interleaved non-linearities, any composition of affine mappings <math><mrow><msub><mi>l</mi><mi>D</mi></msub><mo>∘</mo><mo>⋯</mo><mo>∘</mo><msub><mi>l</mi><mn>1</mn></msub></mrow></math> would collapse algebraically into a single affine transformation <math><mrow><mi>x</mi><mo>↦</mo><mover><mi>W</mi><mo>~</mo></mover><mi>x</mi><mo>+</mo><mover><mi>b</mi><mo>~</mo></mover></mrow></math>, gaining zero expressive power from depth.
+        </p>
+        <p>
+          Pay attention to a standard historical quirk of terminology: in an MLP, the <strong>number of hidden layers</strong> counts the linear (fully connected) layers <em>excluding the final output layer</em>. The final fully connected layer maps the last internal representation directly to the target vector or class logits, so its output is observable rather than "hidden" inside the network. For example, the MLP in Figure 5.1 chains three fully connected layers (<math><mrow><mn>50</mn><mo>→</mo><mn>25</mn><mo>→</mo><mn>10</mn><mo>→</mo><mn>2</mn></mrow></math>) with ReLU activations after the first two, making it a <strong>two-hidden-layer MLP</strong>:
+        </p>
+
+        <!-- FIGURE 5.1: MULTI-LAYER PERCEPTRON -->
+        <div class="arch-diagram" id="fig-5-1" role="region" aria-label="Figure 5.1: Multi-Layer Perceptron">
+          <div class="arch-stack">
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div style="text-align: center; font-family: var(--font-serif); font-style: italic; font-size: 1.05rem;">Y</div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">↑</div>
+            <div class="arch-row">
+              <div class="arch-left-note">Readout layer</div>
+              <div class="arch-box arch-box--trainable">fully-conn</div>
+              <div class="arch-right-note">⋯ 2</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎫</div>
+              <div class="arch-box arch-box--op">relu</div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎪ <em>Hidden</em></div>
+              <div class="arch-box arch-box--trainable">fully-conn</div>
+              <div class="arch-right-note">⋯ 10</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎪ <em>layers</em></div>
+              <div class="arch-box arch-box--op">relu</div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎭</div>
+              <div class="arch-box arch-box--trainable">fully-conn</div>
+              <div class="arch-right-note">⋯ 25</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div style="text-align: center; font-family: var(--font-serif); font-style: italic; font-size: 1.05rem;">X</div>
+              <div class="arch-right-note">⋯ 50</div>
+            </div>
+          </div>
+          <p class="arch-diagram__caption">
+            <strong>Figure 5.1 (Multi-Layer Perceptron):</strong> An MLP taking a 1D input vector <math><mrow><mi>X</mi><mo>∈</mo><msup><mi>ℝ</mi><mn>50</mn></msup></mrow></math> through three fully connected layers of output widths <math><mn>25</mn></math>, <math><mn>10</mn></math>, and <math><mn>2</mn></math>, with ReLU non-linearities after the first two. Counting weights and biases gives <math><mrow><mo>(</mo><mn>50</mn><mo>×</mo><mn>25</mn><mo>+</mo><mn>25</mn><mo>)</mo><mo>+</mo><mo>(</mo><mn>25</mn><mo>×</mo><mn>10</mn><mo>+</mo><mn>10</mn><mo>)</mo><mo>+</mo><mo>(</mo><mn>10</mn><mo>×</mo><mn>2</mn><mo>+</mo><mn>2</mn><mo>)</mo><mo>=</mo><mn>1,557</mn></mrow></math> trainable parameters, and no activation function caps the final readout so <math><mi>Y</mi></math> can take arbitrary real values (e.g., regression targets or unbounded logits).
+          </p>
+        </div>
+
+        <h3 id="universal-approx">The Universal Approximation Theorem—and the Paradox of Depth</h3>
+        <p>
+          How expressive is this alternating recipe? A foundational result of neural network theory—the <strong>Universal Approximation Theorem</strong> proved by <strong>Cybenko [1989]</strong> (for sigmoidal activations and soon generalized by Hornik [1991] and Leshno et al. [1993])—establishes that <em>even a single hidden layer suffices in principle to represent virtually any continuous relationship</em>.
+        </p>
+        <p>
+          Formally, let <math><mrow><mi>σ</mi><mo>:</mo><mi>ℝ</mi><mo>→</mo><mi>ℝ</mi></mrow></math> be any <strong>continuous, non-polynomial</strong> activation function (applied component-wise), and let <math><mrow><mi>K</mi><mo>⊂</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math> be a <strong>compact domain</strong>—meaning <math><mi>K</mi></math> is closed (contains its boundary) and bounded, such as the unit hypercube <math><msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></mrow><mi>D</mi></msup></math>. Then for any continuous target function <math><mrow><mi>f</mi><mo>:</mo><mi>K</mi><mo>→</mo><msup><mi>ℝ</mi><msup><mi>D</mi><mo>′</mo></msup></msup></mrow></math> and any error tolerance <math><mrow><mi>ε</mi><mo>&gt;</mo><mn>0</mn></mrow></math>, there exist a hidden dimension <math><mi>H</mi></math> and two affine mappings <math><mrow><msub><mi>l</mi><mn>1</mn></msub><mo>:</mo><msup><mi>ℝ</mi><mi>D</mi></msup><mo>→</mo><msup><mi>ℝ</mi><mi>H</mi></msup></mrow></math> and <math><mrow><msub><mi>l</mi><mn>2</mn></msub><mo>:</mo><msup><mi>ℝ</mi><mi>H</mi></msup><mo>→</mo><msup><mi>ℝ</mi><msup><mi>D</mi><mo>′</mo></msup></msup></mrow></math> such that the one-hidden-layer MLP <math><mrow><mover><mi>f</mi><mo>^</mo></mover><mo>=</mo><msub><mi>l</mi><mn>2</mn></msub><mo>∘</mo><mi>σ</mi><mo>∘</mo><msub><mi>l</mi><mn>1</mn></msub></mrow></math> approximates <math><mi>f</mi></math> uniformly across the entire domain:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <munder><mo>sup</mo><mrow><mi>x</mi><mo>∈</mo><mi>K</mi></mrow></munder>
+            <mo>‖</mo>
+            <mo>(</mo><msub><mi>l</mi><mn>2</mn></msub><mo>∘</mo><mi>σ</mi><mo>∘</mo><msub><mi>l</mi><mn>1</mn></msub><mo>)</mo><mo>(</mo><mi>x</mi><mo>)</mo>
+            <mo>−</mo>
+            <mi>f</mi><mo>(</mo><mi>x</mi><mo>)</mo>
+            <mo>‖</mo>
+            <mo>&lt;</mo>
+            <mi>ε</mi><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          Every hypothesis in Cybenko's statement does real geometric work. First, <em>why must <math><mi>σ</mi></math> not be a polynomial?</em> If <math><mi>σ</mi></math> were a polynomial of degree <math><mi>p</mi></math>, then for any affine maps <math><mrow><msub><mi>l</mi><mn>1</mn></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><msub><mi>W</mi><mn>1</mn></msub><mi>x</mi><mo>+</mo><msub><mi>b</mi><mn>1</mn></msub></mrow></math> and <math><msub><mi>l</mi><mn>2</mn></msub></math>, the composition <math><mrow><msub><mi>l</mi><mn>2</mn></msub><mo>(</mo><mi>σ</mi><mo>(</mo><msub><mi>l</mi><mn>1</mn></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>)</mo><mo>)</mo></mrow></math> would remain a multivariate polynomial of total degree at most <math><mi>p</mi></math>—no matter how wide we make <math><mi>H</mi></math>! Non-polynomial activations such as Tanh, GELU, or ReLU break out of finite-degree polynomial subspaces: each hidden unit <math><mrow><mi>σ</mi><mo>(</mo><msubsup><mi>w</mi><mi>h</mi><mo>⊤</mo></msubsup><mi>x</mi><mo>+</mo><msub><mi>b</mi><mi>h</mi></msub><mo>)</mo></mrow></math> introduces a localized ridge or hinge oriented along hyperplane <math><mrow><msubsup><mi>w</mi><mi>h</mi><mo>⊤</mo></msubsup><mi>x</mi><mo>+</mo><msub><mi>b</mi><mi>h</mi></msub><mo>=</mo><mn>0</mn></mrow></math>, and <math><msub><mi>l</mi><mn>2</mn></msub></math> takes linear superpositions of <math><mi>H</mi></math> such ridges to sculpt arbitrary continuous surfaces. Second, <em>why a compact domain <math><mi>K</mi></math>?</em> Because continuous functions on non-compact <math><msup><mi>ℝ</mi><mi>D</mi></msup></math> can grow faster than any finite sum of ReLU hinges or bounded sigmoids as <math><mrow><mo>‖</mo><mi>x</mi><mo>‖</mo><mo>→</mo><mi>∞</mi></mrow></math>.
+        </p>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Crucial Intuition: If 1 Hidden Layer Is Universal, Why Build 50-Layer Networks?</p>
+          <p>
+            Cybenko's theorem comes with a giant catch: it guarantees approximation only if the hidden width <math><mi>H</mi></math> (the output dimension of <math><msub><mi>l</mi><mn>1</mn></msub></math>) is allowed to grow <strong>arbitrarily large</strong>. Comparing shallow width against compositional depth exposes three decisive gaps:
+          </p>
+          <ol>
+            <li><strong>Exponential width blowup:</strong> A single hidden layer acts like a flat lookup table of ridges tiling <math><msup><mi>ℝ</mi><mi>D</mi></msup></math>, often requiring <math><mrow><mi>H</mi><mo>=</mo><mi>Ω</mi><mo>(</mo><msup><mi>ε</mi><mrow><mo>−</mo><mi>D</mi></mrow></msup><mo>)</mo></mrow></math> neurons in high dimensions. By contrast, a ReLU network of depth <math><mi>L</mi></math> and modest width <math><mi>W</mi></math> folds input space repeatedly (§3.5, Telgarsky [2016]), carving up to <math><mrow><mi>O</mi><mo>(</mo><msup><mi>W</mi><mi>L</mi></msup><mo>)</mo></mrow></math> distinct piecewise-linear regions using only <math><mrow><mi>O</mi><mo>(</mo><mi>L</mi><msup><mi>W</mi><mn>2</mn></msup><mo>)</mo></mrow></math> parameters.</li>
+            <li><strong>Compositional reuse &amp; generalization:</strong> Real-world signals (edges → motifs → object parts → scenes) are inherently hierarchical. A shallow network must re-learn local patterns independently across every region of input space, severely overfitting finite training sets.</li>
+            <li><strong>Optimization by SGD:</strong> Existence of ideal parameters <math><msup><mi>w</mi><mo>*</mo></msup></math> does not imply that gradient descent from random initialization will find them, nor that the solution found will generalize off the training data.</li>
+          </ol>
+        </div>
+
+        <p>
+          Despite their lack of built-in spatial or sequential invariance, MLPs remain a workhorse whenever the input dimension is moderate (e.g., low-dimensional physical states or tabular features)—and, just as importantly, they reappear <em>inside</em> almost every modern vision and language architecture as classification heads and per-token feed-forward sub-blocks.
+        </p>
+
+        <!-- ============================================================ -->
+        <h2 id="convnets">5.2 Convolutional Networks</h2>
+        <p>
+          Feeding a <math><mrow><mn>3</mn><mo>×</mo><mn>224</mn><mo>×</mo><mn>224</mn></mrow></math> RGB image (<math><mrow><mn>150,528</mn></mrow></math> scalars) directly into an MLP is hopeless: a single hidden layer of width <math><mn>4096</mn></math> would demand <math><mrow><mn>6.16</mn><mo>×</mo><msup><mn>10</mn><mn>8</mn></msup></mrow></math> weights while completely ignoring 2D pixel adjacency (§4.2). The classical answer for grid-structured visual signals is a <strong>convolutional network</strong> (or <strong>convnet</strong>), which stacks multiple 2D convolutional layers either to progressively condense spatial resolution into a compact semantic vector for fully connected readout, or to emit a high-resolution 2D map (as in denoising §6.1 or semantic segmentation §6.4).
+        </p>
+
+        <h3 id="lenet">LeNet-like Networks, AlexNet, and VGG</h3>
+        <p>
+          Pioneered by <strong>LeCun et al. [1998]</strong> for reading handwritten digits and checks, the <strong>LeNet</strong> blueprint splits image classification cleanly into two sequential stages (Figure 5.2):
+        </p>
+        <ol>
+          <li><strong>Convolutional feature extractor:</strong> Alternates local 2D convolutions (<code>conv-2d</code>), spatial downsampling via <code>maxpool</code> (§4.4), and <code>relu</code> non-linearities. As the tensor ascends the stack, spatial dimensions <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> shrink while channel count <math><mi>C</mi></math> grows—trading raw pixel coordinates for richer, locally shift-invariant part detectors with wider receptive fields.</li>
+          <li><strong>MLP classifier:</strong> Flattens (<code>reshape</code>) the final <math><mrow><mi>C</mi><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math> tensor into a 1D feature vector and passes it through a standard Multi-Layer Perceptron to output one logit per class.</li>
+        </ol>
+
+        <!-- FIGURE 5.2: LENET-LIKE CONVOLUTIONAL MODEL -->
+        <div class="arch-diagram" id="fig-5-2" role="region" aria-label="Figure 5.2: LeNet-like convolutional model">
+          <div class="arch-stack">
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div style="text-align: center; font-family: var(--font-serif); font-size: 1.05rem;">
+                <math><mrow><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><mi>Y</mi><mo>)</mo></mrow></math>
+              </div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">↑</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎫</div>
+              <div class="arch-box arch-box--trainable">fully-conn</div>
+              <div class="arch-right-note">⋯ 10</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎬ <em>Classifier</em></div>
+              <div class="arch-box arch-box--op">relu</div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎭</div>
+              <div class="arch-box arch-box--trainable">fully-conn</div>
+              <div class="arch-right-note">⋯ 200</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div class="arch-box arch-box--op">reshape</div>
+              <div class="arch-right-note">⋯ 256</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎫</div>
+              <div class="arch-box arch-box--op">relu</div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎪</div>
+              <div class="arch-box arch-box--op">maxpool</div>
+              <div class="arch-right-note"><span class="arch-param">k=2</span> ⋯ 64×2×2</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎪ <em>Feature</em></div>
+              <div class="arch-box arch-box--trainable">conv-2d</div>
+              <div class="arch-right-note"><span class="arch-param">k=5</span> ⋯ 64×4×4</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎪ <em>extractor</em></div>
+              <div class="arch-box arch-box--op">relu</div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎪</div>
+              <div class="arch-box arch-box--op">maxpool</div>
+              <div class="arch-right-note"><span class="arch-param">k=3</span> ⋯ 32×8×8</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎭</div>
+              <div class="arch-box arch-box--trainable">conv-2d</div>
+              <div class="arch-right-note"><span class="arch-param">k=5</span> ⋯ 32×24×24</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div style="text-align: center; font-family: var(--font-serif); font-style: italic; font-size: 1.05rem;">X</div>
+              <div class="arch-right-note">⋯ 1×28×28</div>
+            </div>
+          </div>
+          <p class="arch-diagram__caption">
+            <strong>Figure 5.2 (LeNet-like Convolutional Model):</strong> Classifying <math><mrow><mn>28</mn><mo>×</mo><mn>28</mn></mrow></math> grayscale handwritten digits [LeCun et al., 1998]. Unpadded <math><mrow><mn>5</mn><mo>×</mo><mn>5</mn></mrow></math> convolutions (<math><mrow><mn>28</mn><mo>−</mo><mn>5</mn><mo>+</mo><mn>1</mn><mo>=</mo><mn>24</mn></mrow></math>, then <math><mrow><mn>8</mn><mo>−</mo><mn>5</mn><mo>+</mo><mn>1</mn><mo>=</mo><mn>4</mn></mrow></math>) and non-overlapping max-pooling (<math><mrow><mi>k</mi><mo>=</mo><mn>3</mn></mrow></math>, then <math><mrow><mi>k</mi><mo>=</mo><mn>2</mn></mrow></math>) compress <math><mrow><mn>784</mn></mrow></math> pixels into <math><mrow><mn>64</mn><mo>×</mo><mn>2</mn><mo>×</mo><mn>2</mn><mo>=</mo><mn>256</mn></mrow></math> features, which a one-hidden-layer MLP (<math><mrow><mn>256</mn><mo>→</mo><mn>200</mn><mo>→</mo><mn>10</mn></mrow></math>) maps to 10 digit logits.
+          </p>
+        </div>
+
+        <p>
+          Tracing the arithmetic of Figure 5.2 reveals a striking asymmetry between parameters and compute. The first convolution has only <math><mrow><mn>32</mn><mo>×</mo><mn>1</mn><mo>×</mo><msup><mn>5</mn><mn>2</mn></msup><mo>+</mo><mn>32</mn><mo>=</mo><mn>832</mn></mrow></math> parameters yet executes across <math><mrow><mn>24</mn><mo>×</mo><mn>24</mn><mo>=</mo><mn>576</mn></mrow></math> spatial positions; meanwhile, the first fully connected layer after <code>reshape</code> holds <math><mrow><mn>200</mn><mo>×</mo><mn>256</mn><mo>+</mo><mn>200</mn><mo>=</mo><mn>51,400</mn></mrow></math> parameters—nearly half the entire network—for a single matrix-vector product!
+        </p>
+        <p>
+          This exact LeNet two-stage blueprint fueled the 2012 ImageNet revolution: <strong>AlexNet [Krizhevsky et al., 2012]</strong> (5 convolutional layers + 3 fully connected layers, ~60M parameters) and the <strong>VGG family [Simonyan and Zisserman, 2014]</strong> (such as VGG-16 and VGG-19, which standardized <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> convolutions and <math><mrow><mn>2</mn><mo>×</mo><mn>2</mn></mrow></math> max-pooling) shared LeNet's macro-structure almost verbatim, simply scaled up in width and depth on GPUs. Yet in VGG-16, flattening a <math><mrow><mn>512</mn><mo>×</mo><mn>7</mn><mo>×</mo><mn>7</mn></mrow></math> map into a <math><mn>4096</mn></math>-unit hidden layer consumed <math><mrow><mn>102.8</mn><mtext>M</mtext></mrow></math> weights in one matrix alone—and pushing plain LeNet/VGG stacks beyond ~20 layers hit a hard wall.
+        </p>
+
+        <!-- ============================================================ -->
+        <h3 id="resnets">Residual Networks and the Bottleneck Block</h3>
+        <p>
+          When researchers stacked 30 or 50 plain convolutional layers end-to-end, training stalled—not from overfitting, because <em>training error itself</em> degraded compared to shallower networks. As analyzed in §3.4 and §4.7, multiplying dozens of layer Jacobians backward causes gradients to vanish or shatter across depth.
+        </p>
+        <p>
+          <strong>Residual networks (ResNets)</strong>, introduced by <strong>He et al. [2015]</strong>, broke this barrier by wrapping every small group of convolutions, batch normalizations (§4.6), and ReLU activations inside a <strong>residual skip connection</strong> (§4.7). Instead of forcing a block to synthesize a brand-new representation <math><mrow><mi>Y</mi><mo>=</mo><mi>H</mi><mo>(</mo><mi>X</mi><mo>)</mo></mrow></math>, a residual block computes <math><mrow><mi>Y</mi><mo>=</mo><mo>relu</mo><mo>(</mo><mi>X</mi><mo>+</mo><mi>F</mi><mo>(</mo><mi>X</mi><mo>)</mo><mo>)</mo></mrow></math>: the learned branch <math><mrow><mi>F</mi><mo>(</mo><mi>X</mi><mo>)</mo></mrow></math> only needs to fit a differential correction around the identity map, while gradients flow unimpeded through the additive <math><mo>+</mo></math> junction across hundreds of layers.
+        </p>
+        <p>
+          High-accuracy vision models also need to carry a <strong>large number of channels <math><mi>C</mi></math></strong> (up to <math><mn>2048</mn></math>) to encode hundreds of object categories and textures simultaneously. However, a 2D convolution with kernel size <math><mrow><mi>K</mi><mo>×</mo><mi>K</mi></mrow></math> mapping <math><mi>C</mi></math> channels to <math><mi>C</mi></math> channels requires <math><mrow><msup><mi>K</mi><mn>2</mn></msup><msup><mi>C</mi><mn>2</mn></msup></mrow></math> weights and <math><mrow><mn>2</mn><msup><mi>K</mi><mn>2</mn></msup><msup><mi>C</mi><mn>2</mn></msup><mi>H</mi><mi>W</mi></mrow></math> FLOPs—<strong>quadratic in <math><mi>C</mi></math></strong>! ResNet's <strong>bottleneck residual block</strong> (Figure 5.3) tames this <math><mrow><mi>O</mi><mo>(</mo><msup><mi>C</mi><mn>2</mn></msup><msup><mi>K</mi><mn>2</mn></msup><mo>)</mo></mrow></math> blowup by decoupling cross-channel mixing from spatial filtering into three steps:
+        </p>
+        <ol>
+          <li><strong><math><mrow><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> channel reduction (squeeze):</strong> A pointwise <code>conv-2d</code> (<math><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow></math>) projects <math><mi>C</mi></math> channels down to a narrower bottleneck width <math><mrow><msup><mi>C</mi><mo>′</mo></msup><mo>=</mo><mi>C</mi><mo>/</mo><mi>r</mi></mrow></math> (illustrated generically with <math><mrow><mi>r</mi><mo>=</mo><mn>2</mn></mrow></math>, i.e. <math><mrow><mi>C</mi><mo>/</mo><mn>2</mn></mrow></math>, in Figure 5.3, and set to <math><mrow><mi>r</mi><mo>=</mo><mn>4</mn></mrow></math>, i.e. <math><mrow><mi>C</mi><mo>/</mo><mn>4</mn></mrow></math>, inside ResNet-50).</li>
+          <li><strong><math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> spatial convolution:</strong> Applies the expensive <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> spatial stencil (with padding <math><mrow><mi>p</mi><mo>=</mo><mn>1</mn></mrow></math> to preserve <math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>) purely inside the low-dimensional <math><msup><mi>C</mi><mo>′</mo></msup></math>-channel subspace!</li>
+          <li><strong><math><mrow><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> channel expansion (restore):</strong> A second pointwise <code>conv-2d</code> (<math><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow></math>) expands <math><msup><mi>C</mi><mo>′</mo></msup></math> back up to <math><mi>C</mi></math> channels so the output matches <math><mi>X</mi></math> for element-wise residual addition.</li>
+        </ol>
+
+        <!-- FIGURE 5.3: BOTTLENECK RESIDUAL BLOCK -->
+        <figure class="figure-card" id="fig-5-3">
+          <svg viewBox="0 0 500 470" width="500" height="470" role="img" aria-label="Figure 5.3: Bottleneck residual block">
+            <defs>
+              <marker id="arrow-up" viewBox="0 0 10 10" refX="5" refY="2" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M 1 9 L 5 1 L 9 9" fill="none" stroke="var(--text-primary)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+            </defs>
+
+            <!-- Output Y & top arrow -->
+            <text x="220" y="22" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="16">Y</text>
+            <line x1="220" y1="48" x2="220" y2="29" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up)"/>
+
+            <!-- Top ReLU -->
+            <rect x="155" y="48" width="130" height="26" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="220" y="65" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12.5" font-weight="550">relu</text>
+            <line x1="292" y1="52" x2="365" y2="52" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="372" y="56" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">C × H × W</text>
+
+            <!-- + node -->
+            <line x1="220" y1="84" x2="220" y2="74" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="207" y="84" width="26" height="24" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="220" y="101" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="15" font-weight="700">+</text>
+
+            <!-- Upper 1x1 conv + batchnorm -->
+            <line x1="220" y1="118" x2="220" y2="108" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="155" y="118" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="220" y="135" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">batchnorm</text>
+
+            <line x1="220" y1="152" x2="220" y2="144" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="155" y="152" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="220" y="169" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">conv-2d</text>
+            <text x="292" y="175" fill="var(--accent)" font-family="var(--font-mono)" font-size="11.5" font-weight="600">k=1</text>
+            <line x1="292" y1="152" x2="365" y2="152" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="372" y="156" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">C × H × W</text>
+
+            <!-- Middle 3x3 conv + batchnorm + relu -->
+            <line x1="220" y1="194" x2="220" y2="178" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="155" y="194" width="130" height="26" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="220" y="211" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12.5" font-weight="550">relu</text>
+
+            <line x1="220" y1="228" x2="220" y2="220" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="155" y="228" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="220" y="245" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">batchnorm</text>
+
+            <line x1="220" y1="262" x2="220" y2="254" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="155" y="262" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="220" y="279" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">conv-2d</text>
+            <text x="292" y="285" fill="var(--accent)" font-family="var(--font-mono)" font-size="11.5" font-weight="600">k=3 p=1</text>
+
+            <!-- Lower 1x1 conv + batchnorm + relu -->
+            <line x1="220" y1="304" x2="220" y2="288" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="155" y="304" width="130" height="26" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="220" y="321" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12.5" font-weight="550">relu</text>
+
+            <line x1="220" y1="338" x2="220" y2="330" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="155" y="338" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="220" y="355" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">batchnorm</text>
+
+            <line x1="220" y1="372" x2="220" y2="364" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="155" y="372" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="220" y="389" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">conv-2d</text>
+            <text x="292" y="395" fill="var(--accent)" font-family="var(--font-mono)" font-size="11.5" font-weight="600">k=1</text>
+            <line x1="292" y1="372" x2="365" y2="372" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="372" y="376" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">(C/2) × H × W</text>
+
+            <!-- Identity Residual Shortcut Wire -->
+            <polyline points="220,418 118,418 118,96 207,96" fill="none" stroke="var(--text-primary)" stroke-width="1.7"/>
+
+            <!-- Input X -->
+            <line x1="220" y1="436" x2="220" y2="398" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <line x1="225" y1="418" x2="365" y2="418" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="372" y="422" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">C × H × W</text>
+            <text x="220" y="456" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="16">X</text>
+          </svg>
+          <figcaption>
+            <strong>Figure 5.3 (Bottleneck Residual Block — <code>resblock</code>):</strong> Pointwise <math><mrow><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> convolutions squeeze <math><mi>C</mi></math> channels to a bottleneck width (<math><mrow><mi>C</mi><mo>/</mo><mn>2</mn></mrow></math> above, or <math><mrow><mi>C</mi><mo>/</mo><mn>4</mn></mrow></math> in ResNet-50) before the <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> spatial convolution and restore <math><mi>C</mi></math> afterward. Notice that the final <code>relu</code> sits <em>after</em> the residual sum <math><mo>+</mo></math>, while the third <code>batchnorm</code> immediately precedes <math><mo>+</mo></math>.
+          </figcaption>
+        </figure>
+
+        <p>
+          Let us check the parameter savings explicitly. Ignoring negligible BatchNorm scale/shift vectors (<math><mrow><mn>2</mn><mi>C</mi></mrow></math> scalars), a direct <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> convolution from <math><mi>C</mi></math> to <math><mi>C</mi></math> channels needs <math><mrow><mn>9</mn><msup><mi>C</mi><mn>2</mn></msup></mrow></math> weights (and a two-layer <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> block as used in shallower ResNet-18/34 needs <math><mrow><mn>18</mn><msup><mi>C</mi><mn>2</mn></msup></mrow></math>). A bottleneck block with inner width <math><mrow><msup><mi>C</mi><mo>′</mo></msup><mo>=</mo><mi>C</mi><mo>/</mo><mi>r</mi></mrow></math> instead uses:
+        </p>
+
+        <math display="block">
+          <mrow>
+            <msub><mi>N</mi><mtext>bottleneck</mtext></msub>
+            <mo>=</mo>
+            <munder><munder><mrow><mi>C</mi><mo>·</mo><mfrac><mi>C</mi><mi>r</mi></mfrac></mrow><mo>⏟</mo></munder><mrow><mn>1</mn><mo>×</mo><mn>1</mn><mtext> squeeze</mtext></mrow></munder>
+            <mo>+</mo>
+            <munder><munder><mrow><mn>9</mn><msup><mrow><mo>(</mo><mfrac><mi>C</mi><mi>r</mi></mfrac><mo>)</mo></mrow><mn>2</mn></msup></mrow><mo>⏟</mo></munder><mrow><mn>3</mn><mo>×</mo><mn>3</mn><mtext> spatial</mtext></mrow></munder>
+            <mo>+</mo>
+            <munder><munder><mrow><mfrac><mi>C</mi><mi>r</mi></mfrac><mo>·</mo><mi>C</mi></mrow><mo>⏟</mo></munder><mrow><mn>1</mn><mo>×</mo><mn>1</mn><mtext> expand</mtext></mrow></munder>
+            <mo>=</mo>
+            <mrow><mo>(</mo><mfrac><mn>2</mn><mi>r</mi></mfrac><mo>+</mo><mfrac><mn>9</mn><msup><mi>r</mi><mn>2</mn></msup></mfrac><mo>)</mo></mrow><msup><mi>C</mi><mn>2</mn></msup><mtext>.</mtext>
+          </mrow>
+        </math>
+
+        <p>
+          With <math><mrow><mi>r</mi><mo>=</mo><mn>2</mn></mrow></math> (Figure 5.3), this evaluates to <math><mrow><mn>3.25</mn><msup><mi>C</mi><mn>2</mn></msup></mrow></math>—already <math><mrow><mn>2.8</mn><mo>×</mo></mrow></math> smaller than a single <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> layer. With ResNet-50's <math><mrow><mi>r</mi><mo>=</mo><mn>4</mn></mrow></math>, it drops to <math><mrow><mo>(</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mo>+</mo><mfrac><mn>9</mn><mn>16</mn></mfrac><mo>)</mo><msup><mi>C</mi><mn>2</mn></msup><mo>=</mo><mn>1.0625</mn><msup><mi>C</mi><mn>2</mn></msup></mrow></math>—an <strong><math><mrow><mn>8.5</mn><mo>×</mo></mrow></math> reduction</strong> relative to one <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> layer and nearly <strong><math><mrow><mn>17</mn><mo>×</mo></mrow></math> fewer weights and FLOPs</strong> than two full-width <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> layers! Test this directly across ResNet stages below:
+        </p>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 1: BOTTLENECK VS STANDARD CONV CALCULATOR -->
+        <section class="sandbox" id="bottleneck-lab" aria-label="Interactive Bottleneck vs Standard Convolution Calculator">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Why 1×1 Bottlenecks Make Deep Wide ConvNets Tractable</h3>
+            <span class="sandbox__hint">Compare <math><mrow><mi>C</mi><mo>→</mo><mi>C</mi></mrow></math> standard <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> blocks vs. <math><mrow><mn>1</mn><mo>×</mo><mn>1</mn><mo>→</mo><mn>3</mn><mo>×</mo><mn>3</mn><mo>→</mo><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> bottlenecks</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="ResNet stage presets">
+            <button type="button" class="preset-btn" data-bpreset="s1" aria-pressed="false">Stage 1 (C=256, 56×56, C/4)</button>
+            <button type="button" class="preset-btn" data-bpreset="s3" aria-pressed="true">Stage 3 (C=1024, 14×14, C/4)</button>
+            <button type="button" class="preset-btn" data-bpreset="s4" aria-pressed="false">Stage 4 (C=2048, 7×7, C/4)</button>
+            <button type="button" class="preset-btn" data-bpreset="fig53" aria-pressed="false">Fig. 5.3 Generic (C=512, 28×28, C/2)</button>
+          </div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="bottleneck-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">2×(3×3) Basic Block</span>
+              <span class="metric-box__value" id="bn-met-basic">0 params</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">1×(3×3) Single Conv</span>
+              <span class="metric-box__value" id="bn-met-single">0 params</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Bottleneck Block</span>
+              <span class="metric-box__value" id="bn-met-bottle">0 params</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Compute / Param Savings</span>
+              <span class="metric-box__value" id="bn-met-saving" style="color: var(--accent-green);">16.9×</span>
+            </div>
+          </div>
+
+          <div id="bn-formula" class="formula-readout"></div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Outer channels (<math><mi>C</mi></math>)</span>
+                <span class="control-group__val" id="bn-val-c">1024</span>
+              </span>
+              <input type="range" id="bn-ctrl-c" min="64" max="2048" step="64" value="1024">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Feature map size (<math><mrow><mi>H</mi><mo>×</mo><mi>W</mi></mrow></math>)</span>
+                <span class="control-group__val" id="bn-val-hw">14 × 14</span>
+              </span>
+              <input type="range" id="bn-ctrl-hw" min="0" max="4" step="1" value="1">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span>Bottleneck squeeze (<math><mrow><mi>C</mi><mo>/</mo><mi>r</mi></mrow></math>)</span>
+                <span class="control-group__val" id="bn-val-r">C / 4 (256 ch)</span>
+              </span>
+              <input type="range" id="bn-ctrl-r" min="1" max="3" step="1" value="2">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h3 id="resnet50">Downscaling Residual Blocks and Full ResNet-50</h3>
+        <p>
+          A classification network cannot keep spatial resolution constant from input to output: it must periodically halve <math><mi>H</mi></math> and <math><mi>W</mi></math> while doubling <math><mi>C</mi></math> to build global receptive fields within a steady per-layer compute budget. Whenever tensor dimensions change between <math><mi>X</mi></math> and the main branch output, a plain identity shortcut <math><mrow><mi>X</mi><mo>+</mo><mi>F</mi><mo>(</mo><mi>X</mi><mo>)</mo></mrow></math> becomes dimensionally invalid.
+        </p>
+        <p>
+          ResNet solves this at the start of each stage with a <strong>downscaling residual block</strong> (<code>dresblock</code>, Figure 5.4) parameterized by stride <math><mi>S</mi></math>. Both the main branch (at its strided convolution) and the shortcut branch (equipped with a trainable <math><mrow><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> projection convolution of stride <math><mi>S</mi></math> plus <code>batchnorm</code>) resample spatial resolution by <math><mrow><mn>1</mn><mo>/</mo><mi>S</mi></mrow></math> and map channels to <math><mrow><mn>4</mn><mi>C</mi><mo>/</mo><mi>S</mi></mrow></math>, restoring exact shape compatibility at the <math><mo>+</mo></math> node:
+        </p>
+
+        <!-- FIGURE 5.4: DOWNSCALING RESIDUAL BLOCK -->
+        <figure class="figure-card" id="fig-5-4">
+          <svg viewBox="0 0 560 475" width="560" height="475" role="img" aria-label="Figure 5.4: Downscaling residual block">
+            <defs>
+              <marker id="arrow-up-54" viewBox="0 0 10 10" refX="5" refY="2" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M 1 9 L 5 1 L 9 9" fill="none" stroke="var(--text-primary)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+            </defs>
+
+            <!-- Output Y -->
+            <text x="275" y="22" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="16">Y</text>
+            <line x1="275" y1="48" x2="275" y2="29" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-54)"/>
+
+            <!-- Top ReLU -->
+            <rect x="210" y="48" width="130" height="26" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="275" y="65" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12.5" font-weight="550">relu</text>
+            <line x1="346" y1="52" x2="405" y2="52" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="412" y="56" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="11.5">(4C/S) × (H/S) × (W/S)</text>
+
+            <!-- + node -->
+            <line x1="275" y1="84" x2="275" y2="74" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="262" y="84" width="26" height="24" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="275" y="101" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="15" font-weight="700">+</text>
+
+            <!-- Main branch upper 1x1 + BN -->
+            <line x1="275" y1="118" x2="275" y2="108" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="210" y="118" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="275" y="135" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">batchnorm</text>
+
+            <line x1="275" y1="152" x2="275" y2="144" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="210" y="152" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="275" y="169" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">conv-2d</text>
+            <text x="346" y="175" fill="var(--accent)" font-family="var(--font-mono)" font-size="11.5" font-weight="600">k=1</text>
+            <line x1="346" y1="152" x2="405" y2="152" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="412" y="156" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="11.5">(4C/S) × (H/S) × (W/S)</text>
+
+            <!-- Left Projection Shortcut Branch (conv-2d k=1 s=S + batchnorm) -->
+            <rect x="18" y="118" width="124" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="80" y="135" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">batchnorm</text>
+            <line x1="80" y1="152" x2="80" y2="144" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="18" y="152" width="124" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="80" y="169" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">conv-2d</text>
+            <text x="146" y="175" fill="var(--accent)" font-family="var(--font-mono)" font-size="11" font-weight="600">k=1 s=S</text>
+            <line x1="146" y1="152" x2="205" y2="152" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <polyline points="80,118 80,96 262,96" fill="none" stroke="var(--text-primary)" stroke-width="1.7"/>
+            <polyline points="275,418 80,418 80,178" fill="none" stroke="var(--text-primary)" stroke-width="1.7"/>
+
+            <!-- Main branch middle 3x3 s=S p=1 -->
+            <line x1="275" y1="194" x2="275" y2="178" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="210" y="194" width="130" height="26" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="275" y="211" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12.5" font-weight="550">relu</text>
+
+            <line x1="275" y1="228" x2="275" y2="220" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="210" y="228" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="275" y="245" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">batchnorm</text>
+
+            <line x1="275" y1="262" x2="275" y2="254" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="210" y="262" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="275" y="279" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">conv-2d</text>
+            <text x="346" y="285" fill="var(--accent)" font-family="var(--font-mono)" font-size="11" font-weight="600">k=3 s=S p=1</text>
+            <line x1="346" y1="262" x2="405" y2="262" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="412" y="266" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="11.5">(C/S) × (H/S) × (W/S)</text>
+
+            <!-- Main branch lower 1x1 -->
+            <line x1="275" y1="304" x2="275" y2="288" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="210" y="304" width="130" height="26" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="275" y="321" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12.5" font-weight="550">relu</text>
+
+            <line x1="275" y1="338" x2="275" y2="330" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="210" y="338" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="275" y="355" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">batchnorm</text>
+
+            <line x1="275" y1="372" x2="275" y2="364" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="210" y="372" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="275" y="389" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">conv-2d</text>
+            <text x="346" y="395" fill="var(--accent)" font-family="var(--font-mono)" font-size="11.5" font-weight="600">k=1</text>
+            <line x1="346" y1="372" x2="405" y2="372" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="412" y="376" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="11.5">(C/S) × H × W</text>
+
+            <!-- Input X -->
+            <line x1="275" y1="436" x2="275" y2="398" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <line x1="280" y1="418" x2="405" y2="418" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="412" y="422" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="11.5">C × H × W</text>
+            <text x="275" y="458" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="16">X</text>
+          </svg>
+          <figcaption>
+            <strong>Figure 5.4 (Downscaling Residual Block — <code>dresblock</code>):</strong> Parameterized by stride <math><mi>S</mi></math>. When <math><mrow><mi>S</mi><mo>=</mo><mn>2</mn></mrow></math>, height and width halve (<math><mrow><mi>H</mi><mo>/</mo><mn>2</mn><mo>×</mo><mi>W</mi><mo>/</mo><mn>2</mn></mrow></math>) while output channels double (<math><mrow><mn>4</mn><mi>C</mi><mo>/</mo><mn>2</mn><mo>=</mo><mn>2</mn><mi>C</mi></mrow></math>); when <math><mrow><mi>S</mi><mo>=</mo><mn>1</mn></mrow></math> (Stage 1 of ResNet-50), spatial size stays intact while channels expand <math><mrow><mn>4</mn><mo>×</mo></mrow></math> (<math><mrow><mn>64</mn><mo>→</mo><mn>256</mn></mrow></math>) through the <math><mrow><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> projection shortcut.
+          </figcaption>
+        </figure>
+
+        <div class="callout callout--sharpen">
+          <p class="callout__title">Implementation Detail: Why Place Stride <math><mrow><mi>s</mi><mo>=</mo><mi>S</mi></mrow></math> on the <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> Convolution?</p>
+          <p>
+            In He et al.'s original Caffe release ("ResNet v1"), stride <math><mn>2</mn></math> was placed on the <em>first</em> <math><mrow><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> convolution—meaning <math><mrow><mn>75</mn><mo>%</mo></mrow></math> of the spatial grid was skipped over by a <math><mrow><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> point filter without ever contributing to the main branch! Moving stride <math><mrow><mi>s</mi><mo>=</mo><mi>S</mi></mrow></math> onto the <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> convolution (as drawn in Figure 5.4 and standardized in TorchVision's "ResNet v1.5") lets overlapping <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> windows inspect every input pixel, boosting ImageNet top-1 accuracy by ~0.5% with identical parameter count.
+          </p>
+        </div>
+
+        <p>
+          With <code>resblock</code> and <code>dresblock</code> in hand, the complete <strong>ResNet-50</strong> architecture (Figure 5.5) reads like a clean four-stage symphony:
+        </p>
+        <ol>
+          <li><strong>Aggressive Stem (<math><mrow><mn>3</mn><mo>×</mo><mn>224</mn><mo>×</mo><mn>224</mn><mo>→</mo><mn>64</mn><mo>×</mo><mn>56</mn><mo>×</mo><mn>56</mn></mrow></math>):</strong> A <math><mrow><mn>7</mn><mo>×</mo><mn>7</mn></mrow></math> convolution with stride <math><mrow><mi>s</mi><mo>=</mo><mn>2</mn></mrow></math> and padding <math><mrow><mi>p</mi><mo>=</mo><mn>3</mn></mrow></math> halves resolution to <math><mrow><mn>112</mn><mo>×</mo><mn>112</mn></mrow></math>, followed immediately by <code>batchnorm</code>, <code>relu</code>, and a <math><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></math> <code>maxpool</code> (<math><mrow><mi>s</mi><mo>=</mo><mn>2</mn><mo>,</mo><mi>p</mi><mo>=</mo><mn>1</mn></mrow></math>) that halves it again to <math><mrow><mn>56</mn><mo>×</mo><mn>56</mn></mrow></math>. Reducing pixel area <math><mrow><mn>16</mn><mo>×</mo></mrow></math> right up front keeps activation memory small enough to afford wide feature maps deeper in the trunk.</li>
+          <li><strong>Stage 1 (<math><mrow><mi>S</mi><mo>=</mo><mn>1</mn></mrow></math>, <math><mn>3</mn></math> blocks total):</strong> Because <code>maxpool</code> just downsampled to <math><mrow><mn>56</mn><mo>×</mo><mn>56</mn></mrow></math>, the opening <code>dresblock</code> uses <math><mrow><mi>S</mi><mo>=</mo><mn>1</mn></mrow></math>—performing <strong>zero spatial downscaling</strong>, only expanding channels <math><mrow><mn>4</mn><mo>×</mo></mrow></math> from <math><mn>64</mn></math> to <math><mn>256</mn></math>—followed by <math><mn>2</mn></math> standard <code>resblock</code>s at <math><mrow><mn>256</mn><mo>×</mo><mn>56</mn><mo>×</mo><mn>56</mn></mrow></math>.</li>
+          <li><strong>Stages 2, 3, and 4 (<math><mrow><mi>S</mi><mo>=</mo><mn>2</mn></mrow></math>; <math><mn>4</mn></math>, <math><mn>6</mn></math>, and <math><mn>3</mn></math> blocks):</strong> Each stage begins with a <code>dresblock</code> (<math><mrow><mi>S</mi><mo>=</mo><mn>2</mn></mrow></math>) that halves <math><mrow><mi>H</mi><mo>,</mo><mi>W</mi></mrow></math> and doubles <math><mi>C</mi></math>, followed by <math><mrow><mo>×</mo><mn>3</mn></mrow></math>, <math><mrow><mo>×</mo><mn>5</mn></mrow></math>, and <math><mrow><mo>×</mo><mn>2</mn></mrow></math> standard <code>resblock</code>s, stepping cleanly through <math><mrow><mn>512</mn><mo>×</mo><mn>28</mn><mo>×</mo><mn>28</mn></mrow></math>, <math><mrow><mn>1024</mn><mo>×</mo><mn>14</mn><mo>×</mo><mn>14</mn></mrow></math>, and <math><mrow><mn>2048</mn><mo>×</mo><mn>7</mn><mo>×</mo><mn>7</mn></mrow></math>. Notice that halving spatial side length divides pixel count by <math><mn>4</mn></math> while doubling <math><mi>C</mi></math> multiplies <math><msup><mi>C</mi><mn>2</mn></msup></math> by <math><mn>4</mn></math>—so <em>every residual block across all four stages costs the exact same number of FLOPs</em>!</li>
+          <li><strong>Global Average Pooling &amp; Linear Readout:</strong> Instead of VGG's massive flattened MLP, a <math><mrow><mn>7</mn><mo>×</mo><mn>7</mn></mrow></math> <code>avgpool</code> collapses each of the <math><mn>2048</mn></math> spatial maps into its scalar mean (<math><mrow><mn>2048</mn><mo>×</mo><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math>), which <code>reshape</code> and a single <code>fully-conn</code> layer map to <math><mn>1000</mn></math> ImageNet class logits.</li>
+        </ol>
+
+        <!-- FIGURE 5.5: STRUCTURE OF RESNET-50 -->
+        <div class="arch-diagram" id="fig-5-5" role="region" aria-label="Figure 5.5: Structure of ResNet-50">
+          <div class="arch-stack">
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div style="text-align: center; font-family: var(--font-serif); font-size: 1.05rem;">
+                <math><mrow><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><mi>Y</mi><mo>)</mo></mrow></math>
+              </div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">↑</div>
+            <div class="arch-row">
+              <div class="arch-left-note">Head (1 layer)</div>
+              <div class="arch-box arch-box--trainable">fully-conn</div>
+              <div class="arch-right-note">⋯ 1000</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div class="arch-box arch-box--op">reshape</div>
+              <div class="arch-right-note">⋯ 2048</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">Global pool</div>
+              <div class="arch-box arch-box--op">avgpool</div>
+              <div class="arch-right-note"><span class="arch-param">k=7</span> ⋯ 2048×1×1</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+
+            <!-- Stage 4 -->
+            <div class="arch-row">
+              <div class="arch-left-note">Stage 4 (9 convs)</div>
+              <div class="arch-repeat">
+                <div class="arch-box arch-box--trainable" style="inline-size: 100%;">resblock</div>
+                <span class="arch-repeat__badge">×2</span>
+              </div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div class="arch-box arch-box--trainable">dresblock</div>
+              <div class="arch-right-note"><span class="arch-param">S=2</span> ⋯ 2048×7×7</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+
+            <!-- Stage 3 -->
+            <div class="arch-row">
+              <div class="arch-left-note">Stage 3 (18 convs)</div>
+              <div class="arch-repeat">
+                <div class="arch-box arch-box--trainable" style="inline-size: 100%;">resblock</div>
+                <span class="arch-repeat__badge">×5</span>
+              </div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div class="arch-box arch-box--trainable">dresblock</div>
+              <div class="arch-right-note"><span class="arch-param">S=2</span> ⋯ 1024×14×14</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+
+            <!-- Stage 2 -->
+            <div class="arch-row">
+              <div class="arch-left-note">Stage 2 (12 convs)</div>
+              <div class="arch-repeat">
+                <div class="arch-box arch-box--trainable" style="inline-size: 100%;">resblock</div>
+                <span class="arch-repeat__badge">×3</span>
+              </div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div class="arch-box arch-box--trainable">dresblock</div>
+              <div class="arch-right-note"><span class="arch-param">S=2</span> ⋯ 512×28×28</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+
+            <!-- Stage 1 -->
+            <div class="arch-row">
+              <div class="arch-left-note">Stage 1 (9 convs)</div>
+              <div class="arch-repeat">
+                <div class="arch-box arch-box--trainable" style="inline-size: 100%;">resblock</div>
+                <span class="arch-repeat__badge">×2</span>
+              </div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">4× channel expand</div>
+              <div class="arch-box arch-box--trainable">dresblock</div>
+              <div class="arch-right-note"><span class="arch-param">S=1</span> ⋯ 256×56×56</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+
+            <!-- Stem -->
+            <div class="arch-row">
+              <div class="arch-left-note">⎫</div>
+              <div class="arch-box arch-box--op">maxpool</div>
+              <div class="arch-right-note"><span class="arch-param">k=3 s=2 p=1</span> ⋯ 64×56×56</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎪ <em>Stem</em></div>
+              <div class="arch-box arch-box--op">relu</div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎪ <em>(1 conv)</em></div>
+              <div class="arch-box arch-box--trainable">batchnorm</div>
+              <div class="arch-right-note"></div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note">⎭</div>
+              <div class="arch-box arch-box--trainable">conv-2d</div>
+              <div class="arch-right-note"><span class="arch-param">k=7 s=2 p=3</span> ⋯ 64×112×112</div>
+            </div>
+            <div class="arch-arrow" aria-hidden="true">│</div>
+            <div class="arch-row">
+              <div class="arch-left-note"></div>
+              <div style="text-align: center; font-family: var(--font-serif); font-style: italic; font-size: 1.05rem;">X</div>
+              <div class="arch-right-note">⋯ 3×224×224</div>
+            </div>
+          </div>
+          <p class="arch-diagram__caption">
+            <strong>Figure 5.5 (Structure of ResNet-50 [He et al., 2015]):</strong> Counting sequential weighted layers along the main path gives <math><mrow><mn>1</mn><mtext> (stem)</mtext><mo>+</mo><mo>(</mo><mn>3</mn><mo>+</mo><mn>4</mn><mo>+</mo><mn>6</mn><mo>+</mo><mn>3</mn><mo>)</mo><mo>×</mo><mn>3</mn><mtext> (16 bottleneck blocks)</mtext><mo>+</mo><mn>1</mn><mtext> (FC readout)</mtext><mo>=</mo><mn>50</mn></mrow></math> layers (~25.6M parameters—less than a fifth of VGG-16, with substantially higher accuracy).
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h2 id="attention-models">5.3 Attention Models</h2>
+        <p>
+          Convolutions propagate information across distance only linearly with depth: two tokens or pixels separated by <math><mn>500</mn></math> steps cannot directly interact until dozens of local stencils overlap. As established in §4.8, Natural Language Processing—and increasingly computer vision, audio, and multimodal learning—thrives on <strong>attention mechanisms</strong> that dynamically route information between arbitrary positions in a single hop. The universal blueprint built around attention is the <strong>Transformer</strong> proposed by <strong>Vaswani et al. [2017]</strong>.
+        </p>
+
+        <h3 id="transformer-blocks">Transformer Sub-Blocks and Pre-LayerNorm Stability</h3>
+        <p>
+          Just like ResNets, every Transformer variant is assembled by stacking standardized residual blocks on top of a persistent sequence tensor of shape <math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math>. Three modular sub-blocks—depicted in Figure 5.6 in the modern <strong>Pre-LayerNorm</strong> ordering popularized by <strong>Radford et al. [2018, 2019]</strong>—account for the entire family:
+        </p>
+        <ul>
+          <li><strong>Feed-forward block (<code>ffw</code>, Figure 5.6 top):</strong> Precedes a one-hidden-layer MLP (<code>fully-conn</code> <math><mrow><mi>D</mi><mo>→</mo><mn>4</mn><mi>D</mi></mrow></math>, <code>gelu</code> activation, <code>fully-conn</code> <math><mrow><mn>4</mn><mi>D</mi><mo>→</mo><mi>D</mi></mrow></math>, and <code>dropout</code>) with <code>layernorm</code>, wrapped in a residual sum. Crucially, <code>ffw</code> acts <strong>independently and identically on each sequence position</strong>: attention routes information <em>across</em> tokens, whereas <code>ffw</code> performs non-linear feature computation <em>within</em> each token vector.</li>
+          <li><strong>Self-attention block (<code>self-att</code>, Figure 5.6 bottom left):</strong> Applies <code>layernorm</code> to a single input sequence <math><msup><mi>X</mi><mtext>QKV</mtext></msup></math> and feeds that normalized stream into all three ports (<math><mi>Q</mi></math>, <math><mi>K</mi></math>, <math><mi>V</mi></math>) of a Multi-Head Attention layer (<code>mha</code>, §4.8) before adding back the residual shortcut. Applying a lower-triangular mask inside <code>mha</code> turns this into a <strong>causal self-attention block</strong> where position <math><mi>t</mi></math> attends only to indices <math><mrow><mi>k</mi><mo>≤</mo><mi>t</mi></mrow></math>.</li>
+          <li><strong>Cross-attention block (<code>cross-att</code>, Figure 5.6 bottom right):</strong> Bridges two distinct sequences: target/query stream <math><mrow><msup><mi>X</mi><mtext>Q</mtext></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>S</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math> passes through <code>layernorm</code> into port <math><mi>Q</mi></math> and provides the residual shortcut, while context stream <math><mrow><msup><mi>X</mi><mtext>KV</mtext></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow></math> supplies ports <math><mi>K</mi></math> and <math><mi>V</mi></math>, emitting an updated <math><mrow><mi>S</mi><mo>×</mo><mi>D</mi></mrow></math> sequence.</li>
+        </ul>
+
+        <!-- FIGURE 5.6: TRANSFORMER COMPONENTS -->
+        <figure class="figure-card" id="fig-5-6">
+          <svg viewBox="0 0 600 520" width="600" height="520" role="img" aria-label="Figure 5.6: Feed-forward block, self-attention block, and cross-attention block">
+            <defs>
+              <marker id="arrow-up-56" viewBox="0 0 10 10" refX="5" refY="2" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M 1 9 L 5 1 L 9 9" fill="none" stroke="var(--text-primary)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+            </defs>
+
+            <!-- ========== TOP: FEED-FORWARD BLOCK (ffw) ========== -->
+            <text x="305" y="20" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="15">Y</text>
+            <line x1="305" y1="42" x2="305" y2="26" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-56)"/>
+            <rect x="292" y="42" width="26" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="305" y="58" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="14" font-weight="700">+</text>
+
+            <line x1="305" y1="74" x2="305" y2="64" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="240" y="74" width="130" height="24" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="305" y="90" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12" font-weight="550">dropout</text>
+
+            <line x1="305" y1="106" x2="305" y2="98" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="240" y="106" width="130" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="305" y="122" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">fully-conn</text>
+
+            <line x1="305" y1="138" x2="305" y2="130" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="240" y="138" width="130" height="24" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="305" y="154" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12" font-weight="550">gelu</text>
+
+            <line x1="305" y1="170" x2="305" y2="162" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="240" y="170" width="130" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="305" y="186" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">fully-conn</text>
+
+            <line x1="305" y1="202" x2="305" y2="194" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="240" y="202" width="130" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="305" y="218" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">layernorm</text>
+
+            <!-- Residual loop for ffw -->
+            <polyline points="305,242 212,242 212,53 292,53" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <line x1="305" y1="256" x2="305" y2="226" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="305" y="274" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14"><tspan font-style="italic">X</tspan><tspan dy="-5" font-size="9.5" font-family="var(--font-sans)">QKV</tspan></text>
+            <text x="415" y="154" fill="var(--text-muted)" font-family="var(--font-sans)" font-size="12" font-weight="600">Feed-forward (ffw)</text>
+
+            <!-- ========== BOTTOM LEFT: SELF-ATTENTION BLOCK ========== -->
+            <text x="165" y="314" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="15">Y</text>
+            <line x1="165" y1="336" x2="165" y2="320" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-56)"/>
+            <rect x="152" y="336" width="26" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="165" y="352" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="14" font-weight="700">+</text>
+
+            <!-- mha box with Q K V sub-bar -->
+            <line x1="165" y1="372" x2="165" y2="358" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="100" y="372" width="130" height="40" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="165" y="391" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">mha</text>
+            <line x1="100" y1="397" x2="230" y2="397" stroke="var(--accent)" stroke-width="1"/>
+            <text x="125" y="408" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-serif)" font-style="italic" font-size="10.5">Q</text>
+            <text x="165" y="408" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-serif)" font-style="italic" font-size="10.5">K</text>
+            <text x="205" y="408" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-serif)" font-style="italic" font-size="10.5">V</text>
+
+            <!-- Fanout from layernorm to Q, K, V -->
+            <line x1="165" y1="432" x2="165" y2="412" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <polyline points="125,412 125,422 205,422 205,412" fill="none" stroke="var(--text-primary)" stroke-width="1.5"/>
+
+            <rect x="100" y="432" width="130" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="165" y="448" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">layernorm</text>
+
+            <polyline points="165,472 72,472 72,347 152,347" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <line x1="165" y1="486" x2="165" y2="456" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="165" y="504" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14"><tspan font-style="italic">X</tspan><tspan dy="-5" font-size="9.5" font-family="var(--font-sans)">QKV</tspan></text>
+
+            <!-- ========== BOTTOM RIGHT: CROSS-ATTENTION BLOCK ========== -->
+            <text x="445" y="314" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="15">Y</text>
+            <line x1="445" y1="336" x2="445" y2="320" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-56)"/>
+            <rect x="432" y="336" width="26" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="445" y="352" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="14" font-weight="700">+</text>
+
+            <line x1="445" y1="372" x2="445" y2="358" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="380" y="372" width="130" height="40" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="445" y="391" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12.5" font-weight="650">mha</text>
+            <line x1="380" y1="397" x2="510" y2="397" stroke="var(--accent)" stroke-width="1"/>
+            <text x="405" y="408" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-serif)" font-style="italic" font-size="10.5">Q</text>
+            <text x="445" y="408" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-serif)" font-style="italic" font-size="10.5">K</text>
+            <text x="485" y="408" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-serif)" font-style="italic" font-size="10.5">V</text>
+
+            <!-- X^Q path through layernorm to Q and residual + -->
+            <line x1="405" y1="432" x2="405" y2="412" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="342" y="432" width="126" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="405" y="448" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">layernorm</text>
+
+            <polyline points="405,472 320,472 320,347 432,347" fill="none" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <line x1="405" y1="486" x2="405" y2="456" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="405" y="504" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14"><tspan font-style="italic">X</tspan><tspan dy="-5" font-size="9.5" font-family="var(--font-sans)">Q</tspan></text>
+
+            <!-- X^KV path to K and V -->
+            <line x1="485" y1="486" x2="485" y2="412" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <polyline points="445,412 445,422 485,422" fill="none" stroke="var(--text-primary)" stroke-width="1.5"/>
+            <text x="485" y="504" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14"><tspan font-style="italic">X</tspan><tspan dy="-5" font-size="9.5" font-family="var(--font-sans)">KV</tspan></text>
+          </svg>
+          <figcaption>
+            <strong>Figure 5.6 (Transformer Sub-Blocks):</strong> <em>Feed-forward block</em> (top), <em>self-attention block</em> (bottom left), and <em>cross-attention block</em> (bottom right). Following Radford et al. [2018], <code>layernorm</code> is placed <em>first</em> inside each residual branch rather than after the <math><mo>+</mo></math> sum as in Vaswani et al. [2017].
+          </figcaption>
+        </figure>
+
+        <div class="callout callout--modern">
+          <p class="callout__title">Why Pre-LayerNorm Overtook Post-LayerNorm at Scale</p>
+          <p>
+            Vaswani et al. [2017] originally placed LayerNorm <em>after</em> residual addition: <math><mrow><msub><mi>x</mi><mrow><mi>l</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><mo>LN</mo><mo>(</mo><msub><mi>x</mi><mi>l</mi></msub><mo>+</mo><msub><mi>F</mi><mi>l</mi></msub><mo>(</mo><msub><mi>x</mi><mi>l</mi></msub><mo>)</mo><mo>)</mo></mrow></math> (<strong>Post-LN</strong>). Because every LayerNorm rescales activations by <math><mrow><mn>1</mn><mo>/</mo><msqrt><mrow><mover><mi>v</mi><mo>^</mo></mover><mo>+</mo><mi>ϵ</mi></mrow></msqrt></mrow></math> directly on the main trunk, early-training gradients near the output are disproportionately large while gradients near the embeddings shrink, forcing careful learning-rate warmup to prevent divergence. Moving LayerNorm inside the branch—<math><mrow><msub><mi>x</mi><mrow><mi>l</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>x</mi><mi>l</mi></msub><mo>+</mo><msub><mi>F</mi><mi>l</mi></msub><mo>(</mo><mo>LN</mo><mo>(</mo><msub><mi>x</mi><mi>l</mi></msub><mo>)</mo><mo>)</mo></mrow></math> (<strong>Pre-LN</strong>, Radford et al. [2018])—leaves an untouched identity highway from token embeddings all the way to the top of a 96-layer LLM (usually capped by one final <code>layernorm</code> before the output projection).
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <h3 id="encoder-decoder">The Original Encoder-Decoder Transformer</h3>
+        <p>
+          Designed originally for machine translation (e.g., mapping an English sentence <math><mrow><msub><mi>X</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mi>T</mi></msub></mrow></math> to a French translation <math><mrow><msub><mi>Y</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Y</mi><mi>S</mi></msub></mrow></math> of potentially different length <math><mrow><mi>S</mi><mo>≠</mo><mi>T</mi></mrow></math>), the <strong>original Transformer [Vaswani et al., 2017]</strong> couples a bidirectional <strong>Encoder</strong> with a causal autoregressive <strong>Decoder</strong> (Figure 5.7):
+        </p>
+        <ul>
+          <li><strong>Encoder (bottom):</strong> Converts discrete source tokens <math><mrow><msub><mi>X</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mi>T</mi></msub></mrow></math> into dense vectors via an embedding table (§4.9), adds sinusoidal or learned positional encodings (§4.10) to break permutation invariance, and refines the <math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math> tensor through <math><mi>N</mi></math> unmasked <code>[self-att → ffw]</code> blocks into contextualized representations <math><mrow><msub><mi>Z</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Z</mi><mi>T</mi></msub></mrow></math> where every source word has attended to both left and right context.</li>
+          <li><strong>Decoder (top):</strong> Takes the right-shifted prefix <math><mrow><mn>0</mn><mo>,</mo><msub><mi>Y</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Y</mi><mrow><mi>S</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow></math> (where <math><mn>0</mn></math> is a start token), embeds and position-encodes it to <math><mrow><mi>S</mi><mo>×</mo><mi>D</mi></mrow></math>, and passes it through <math><mi>N</mi></math> blocks alternating <strong>causal self-attention</strong> (preventing step <math><mi>s</mi></math> from peeking at future target tokens <math><mrow><mo>≥</mo><mi>s</mi></mrow></math>), <strong>cross-attention</strong> (whose keys and values <math><mrow><mi>K</mi><mi>V</mi></mrow></math> read directly from the encoder's <math><mrow><msub><mi>Z</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Z</mi><mi>T</mi></msub></mrow></math>), and <code>ffw</code>. A final <code>fully-conn</code> readout maps <math><mrow><mi>S</mi><mo>×</mo><mi>D</mi><mo>→</mo><mi>S</mi><mo>×</mo><mi>V</mi></mrow></math> vocabulary logits.</li>
+        </ul>
+
+        <!-- FIGURE 5.7: ORIGINAL ENCODER-DECODER TRANSFORMER -->
+        <figure class="figure-card" id="fig-5-7">
+          <svg viewBox="0 0 560 660" width="560" height="660" role="img" aria-label="Figure 5.7: Original encoder-decoder Transformer model">
+            <defs>
+              <marker id="arrow-up-57" viewBox="0 0 10 10" refX="5" refY="2" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M 1 9 L 5 1 L 9 9" fill="none" stroke="var(--text-primary)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+            </defs>
+
+            <!-- ========== DECODER (TOP) ========== -->
+            <text x="255" y="22" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14.5">
+              <tspan>P̂(Y₁), …, P̂(Y</tspan><tspan dy="3" font-size="10.5">S</tspan><tspan dy="-3"> | Y</tspan><tspan dy="3" font-size="10.5">s&lt;S</tspan><tspan dy="-3">)</tspan>
+            </text>
+            <line x1="255" y1="48" x2="255" y2="29" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-57)"/>
+
+            <rect x="190" y="48" width="130" height="25" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="255" y="65" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">fully-conn</text>
+            <line x1="326" y1="52" x2="435" y2="52" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="442" y="56" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">S × V</text>
+
+            <!-- Decoder xN dashed frame -->
+            <line x1="255" y1="84" x2="255" y2="73" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="178" y="84" width="154" height="142" rx="6" fill="none" stroke="var(--border-strong)" stroke-width="1.4" stroke-dasharray="5 4"/>
+            <text x="340" y="221" fill="var(--accent)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">×N</text>
+            <line x1="336" y1="88" x2="435" y2="88" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="442" y="92" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">S × D</text>
+
+            <!-- ffw inside decoder -->
+            <rect x="190" y="92" width="130" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="255" y="108" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">ffw</text>
+
+            <!-- cross-att inside decoder -->
+            <line x1="255" y1="128" x2="255" y2="116" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="190" y="128" width="130" height="38" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="255" y="146" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">cross-att</text>
+            <line x1="190" y1="152" x2="320" y2="152" stroke="var(--accent)" stroke-width="1"/>
+            <text x="220" y="163" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-serif)" font-style="italic" font-size="10">Q</text>
+            <text x="288" y="163" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-serif)" font-style="italic" font-size="10">KV</text>
+
+            <!-- causal self-att inside decoder -->
+            <line x1="220" y1="178" x2="220" y2="166" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="190" y="178" width="130" height="40" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="255" y="195" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">causal</text>
+            <text x="255" y="211" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">self-att</text>
+
+            <!-- Decoder pos-enc + embed -->
+            <line x1="255" y1="238" x2="255" y2="218" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="243" y="238" width="24" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="255" y="254" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="14" font-weight="700">+</text>
+            <line x1="215" y1="249" x2="243" y2="249" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="209" y="253" text-anchor="end" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12">pos-enc</text>
+
+            <line x1="255" y1="270" x2="255" y2="260" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="190" y="270" width="130" height="25" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="255" y="287" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">embed</text>
+            <line x1="326" y1="274" x2="435" y2="274" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="442" y="278" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">S × D</text>
+
+            <line x1="255" y1="314" x2="255" y2="295" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="255" y="331" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14.5"><tspan>0, Y₁, …, Y</tspan><tspan dy="3" font-size="10.5">S−1</tspan></text>
+            <line x1="330" y1="326" x2="435" y2="326" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="442" y="330" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">S</text>
+
+            <!-- Decoder left bracket label -->
+            <path d="M 122 48 Q 112 48 112 60 L 112 162 Q 112 172 102 172 Q 112 172 112 182 L 112 283 Q 112 295 122 295" fill="none" stroke="var(--text-secondary)" stroke-width="1.4"/>
+            <text x="94" y="176" text-anchor="end" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="15">Decoder</text>
+
+            <!-- ========== CROSS-ATTENTION ROUTING WIRE Z_1...Z_T -> KV ========== -->
+            <polyline points="255,375 255,358 386,358 386,172 288,172 288,166" fill="none" stroke="var(--text-primary)" stroke-width="1.8"/>
+
+            <!-- ========== ENCODER (BOTTOM) ========== -->
+            <text x="255" y="394" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14.5"><tspan>Z₁, …, Z</tspan><tspan dy="3" font-size="10.5">T</tspan></text>
+            <line x1="255" y1="422" x2="255" y2="401" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-57)"/>
+
+            <rect x="178" y="422" width="154" height="86" rx="6" fill="none" stroke="var(--border-strong)" stroke-width="1.4" stroke-dasharray="5 4"/>
+            <text x="340" y="503" fill="var(--accent)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">×N</text>
+            <line x1="336" y1="426" x2="435" y2="426" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="442" y="430" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">T × D</text>
+
+            <rect x="190" y="430" width="130" height="25" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="255" y="447" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">ffw</text>
+
+            <line x1="255" y1="468" x2="255" y2="455" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="190" y="468" width="130" height="32" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="255" y="488" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">self-att</text>
+
+            <!-- Encoder pos-enc + embed -->
+            <line x1="255" y1="522" x2="255" y2="500" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="243" y="522" width="24" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="255" y="538" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="14" font-weight="700">+</text>
+            <line x1="215" y1="533" x2="243" y2="533" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="209" y="537" text-anchor="end" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12">pos-enc</text>
+
+            <line x1="255" y1="554" x2="255" y2="544" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="190" y="554" width="130" height="25" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="255" y="571" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">embed</text>
+            <line x1="326" y1="558" x2="435" y2="558" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="442" y="562" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">T × D</text>
+
+            <line x1="255" y1="598" x2="255" y2="579" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="255" y="616" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14.5"><tspan>X₁, …, X</tspan><tspan dy="3" font-size="10.5">T</tspan></text>
+            <line x1="315" y1="611" x2="435" y2="611" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="442" y="615" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">T</text>
+
+            <!-- Encoder left bracket label -->
+            <path d="M 122 422 Q 112 422 112 434 L 112 490 Q 112 500 102 500 Q 112 500 112 510 L 112 567 Q 112 579 122 579" fill="none" stroke="var(--text-secondary)" stroke-width="1.4"/>
+            <text x="94" y="505" text-anchor="end" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="15">Encoder</text>
+          </svg>
+          <figcaption>
+            <strong>Figure 5.7 (Original Encoder-Decoder Transformer [Vaswani et al., 2017]):</strong> Bidirectional encoder memory <math><mrow><msub><mi>Z</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Z</mi><mi>T</mi></msub></mrow></math> feeds the <math><mrow><mi>K</mi><mi>V</mi></mrow></math> ports of every decoder cross-attention layer, while causal masking inside the decoder allows training on all <math><mi>S</mi></math> target tokens in a single parallel pass (§3.2).
+          </figcaption>
+        </figure>
+
+        <!-- ============================================================ -->
+        <h3 id="gpt">Generative Pre-trained Transformer (GPT)</h3>
+        <p>
+          What happens if we drop the encoder and cross-attention blocks altogether—or equivalently, apply a causal mask directly to a Transformer encoder? We obtain the <strong>Generative Pre-trained Transformer (GPT)</strong> introduced by <strong>Radford et al. [2018, 2019]</strong> (Figure 5.8): a pure autoregressive sequence model mapping shifted tokens <math><mrow><mn>0</mn><mo>,</mo><msub><mi>X</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>X</mi><mrow><mi>T</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow></math> through an embedding layer, positional encoding, <math><mi>N</mi></math> identical <code>[causal self-att → ffw]</code> blocks, and a vocabulary projection to <math><mrow><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><msub><mi>X</mi><mn>1</mn></msub><mo>)</mo><mo>,</mo><mo>…</mo><mo>,</mo><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><msub><mi>X</mi><mi>T</mi></msub><mo>∣</mo><msub><mi>X</mi><mrow><mi>t</mi><mo>&lt;</mo><mi>T</mi></mrow></msub><mo>)</mo></mrow></math>.
+        </p>
+
+        <!-- FIGURE 5.8: GPT MODEL -->
+        <figure class="figure-card" id="fig-5-8">
+          <svg viewBox="0 0 500 320" width="500" height="320" role="img" aria-label="Figure 5.8: Generative Pre-trained Transformer (GPT) model">
+            <defs>
+              <marker id="arrow-up-58" viewBox="0 0 10 10" refX="5" refY="2" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M 1 9 L 5 1 L 9 9" fill="none" stroke="var(--text-primary)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+            </defs>
+
+            <text x="235" y="22" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14.5">
+              <tspan>P̂(X₁), …, P̂(X</tspan><tspan dy="3" font-size="10.5">T</tspan><tspan dy="-3"> | X</tspan><tspan dy="3" font-size="10.5">t&lt;T</tspan><tspan dy="-3">)</tspan>
+            </text>
+            <line x1="235" y1="48" x2="235" y2="29" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-58)"/>
+
+            <rect x="170" y="48" width="130" height="25" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="235" y="65" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">fully-conn</text>
+            <line x1="306" y1="52" x2="395" y2="52" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="402" y="56" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">T × V</text>
+
+            <line x1="235" y1="86" x2="235" y2="73" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="158" y="86" width="154" height="94" rx="6" fill="none" stroke="var(--border-strong)" stroke-width="1.4" stroke-dasharray="5 4"/>
+            <text x="320" y="175" fill="var(--accent)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">×N</text>
+            <line x1="316" y1="90" x2="395" y2="90" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="402" y="94" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">T × D</text>
+
+            <rect x="170" y="94" width="130" height="25" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="235" y="111" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">ffw</text>
+
+            <line x1="235" y1="132" x2="235" y2="119" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="170" y="132" width="130" height="40" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="235" y="149" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">causal</text>
+            <text x="235" y="165" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">self-att</text>
+
+            <line x1="235" y1="194" x2="235" y2="172" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="223" y="194" width="24" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="235" y="210" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="14" font-weight="700">+</text>
+            <line x1="195" y1="205" x2="223" y2="205" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="189" y="209" text-anchor="end" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12">pos-enc</text>
+
+            <line x1="235" y1="226" x2="235" y2="216" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="170" y="226" width="130" height="25" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="235" y="243" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">embed</text>
+            <line x1="306" y1="230" x2="395" y2="230" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="402" y="234" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">T × D</text>
+
+            <line x1="235" y1="270" x2="235" y2="251" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="235" y="288" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14.5"><tspan>0, X₁, …, X</tspan><tspan dy="3" font-size="10.5">T−1</tspan></text>
+            <line x1="312" y1="283" x2="395" y2="283" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="402" y="287" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">T</text>
+          </svg>
+          <figcaption>
+            <strong>Figure 5.8 (GPT Model [Radford et al., 2018]):</strong> A pure causal Transformer stack. Every block maintains exact tensor shape <math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math>, with <math><mrow><mn>4</mn><msup><mi>D</mi><mn>2</mn></msup></mrow></math> weights in <code>causal self-att</code> (<math><mrow><msup><mi>W</mi><mi>Q</mi></msup><mo>,</mo><msup><mi>W</mi><mi>K</mi></msup><mo>,</mo><msup><mi>W</mi><mi>V</mi></msup><mo>,</mo><msup><mi>W</mi><mi>O</mi></msup></mrow></math>) and <math><mrow><mn>8</mn><msup><mi>D</mi><mn>2</mn></msup></mrow></math> weights in <code>ffw</code> (<math><mrow><mi>D</mi><mo>→</mo><mn>4</mn><mi>D</mi><mo>→</mo><mi>D</mi></mrow></math>)—giving the crisp rule of thumb <math><mrow><mn>12</mn><mi>N</mi><msup><mi>D</mi><mn>2</mn></msup></mrow></math> non-embedding parameters!
+          </figcaption>
+        </figure>
+
+        <p>
+          Why did this stripped-down causal architecture scale all the way to hundreds of billions of parameters—such as GPT-3's <math><mrow><mn>175</mn><mtext>B</mtext></mrow></math> weights (<math><mrow><mi>N</mi><mo>=</mo><mn>96</mn></mrow></math>, <math><mrow><mi>D</mi><mo>=</mo><mn>12,288</mn></mrow></math>, <strong>Brown et al. [2020]</strong>; §7.1)—and become the backbone of modern Large Language Models? First, <strong>data ubiquity</strong>: encoder-decoder translation requires aligned bilingual pairs, whereas next-token prediction turns every raw document, codebase, or dialogue on the web into <math><mi>T</mi></math> simultaneous classification targets. Second, <strong>extreme structural homogeneity</strong>: prompts and generated completions live in one shared causal stream without a fixed encoder bottleneck, and repeating <math><mi>N</mi></math> identical <math><mrow><mi>T</mi><mo>×</mo><mi>D</mi></mrow></math> blocks makes pipeline and tensor parallelism (§3.8) across thousands of GPUs straightforward to engineer.
+        </p>
+
+        <!-- ============================================================ -->
+        <h3 id="vit">Vision Transformer (ViT)</h3>
+        <p>
+          Could the exact same Transformer encoder replace convolutions in image classification? Applying self-attention directly to raw pixels is computationally impossible: a single <math><mrow><mn>224</mn><mo>×</mo><mn>224</mn></mrow></math> image contains <math><mrow><mn>50,176</mn></mrow></math> pixels, so one <math><mrow><mi>Q</mi><msup><mi>K</mi><mo>⊤</mo></msup></mrow></math> attention matrix would materialize <math><mrow><msup><mn>50,176</mn><mn>2</mn></msup><mo>≈</mo><mn>2.52</mn><mo>×</mo><msup><mn>10</mn><mn>9</mn></msup></mrow></math> entries <em>per head, per layer</em>!
+        </p>
+        <p>
+          <strong>Dosovitskiy et al. [2020]</strong> solved this quadratic bottleneck cleanly with the <strong>Vision Transformer (ViT)</strong> ("An Image is Worth 16×16 Words", Figure 5.9):
+        </p>
+        <ol>
+          <li><strong>Patch tokenization (<math><mrow><mn>3</mn><mo>×</mo><mi>H</mi><mo>×</mo><mi>W</mi><mo>→</mo><mi>M</mi><mo>×</mo><mn>3</mn><msup><mi>P</mi><mn>2</mn></msup></mrow></math>):</strong> Partition the three-channel RGB image into <math><mrow><mi>M</mi><mo>=</mo><mo>(</mo><mi>H</mi><mi>W</mi><mo>)</mo><mo>/</mo><msup><mi>P</mi><mn>2</mn></msup></mrow></math> non-overlapping square patches of resolution <math><mrow><mi>P</mi><mo>×</mo><mi>P</mi></mrow></math> (for <math><mrow><mn>224</mn><mo>×</mo><mn>224</mn></mrow></math> and <math><mrow><mi>P</mi><mo>=</mo><mn>16</mn></mrow></math>, <math><mrow><mi>M</mi><mo>=</mo><mn>14</mn><mo>×</mo><mn>14</mn><mo>=</mo><mn>196</mn></mrow></math> patches) and flatten each patch into a vector <math><mrow><msub><mi>X</mi><mi>m</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>3</mn><msup><mi>P</mi><mn>2</mn></msup></mrow></msup></mrow></math> (<math><mrow><mn>3</mn><mo>×</mo><msup><mn>16</mn><mn>2</mn></msup><mo>=</mo><mn>768</mn></mrow></math> numbers).</li>
+          <li><strong>Linear patch projection (<math><mrow><mo>×</mo><msup><mi>W</mi><mtext>E</mtext></msup></mrow></math>):</strong> Multiply the <math><mrow><mi>M</mi><mo>×</mo><mn>3</mn><msup><mi>P</mi><mn>2</mn></msup></mrow></math> sequence by a trainable matrix <math><mrow><msup><mi>W</mi><mtext>E</mtext></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>3</mn><msup><mi>P</mi><mn>2</mn></msup><mo>×</mo><mi>D</mi></mrow></msup></mrow></math> to obtain <math><mi>M</mi></math> patch embeddings <math><mrow><msub><mi>E</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>E</mi><mi>M</mi></msub></mrow></math>. <em>(Algebraic equivalence: slicing non-overlapping <math><mrow><mi>P</mi><mo>×</mo><mi>P</mi></mrow></math> patches and multiplying by <math><msup><mi>W</mi><mtext>E</mtext></msup></math> is identical to a single <code>conv-2d</code> layer with kernel size <math><mrow><mi>k</mi><mo>=</mo><mi>P</mi></mrow></math> and stride <math><mrow><mi>s</mi><mo>=</mo><mi>P</mi></mrow></math>!)</em></li>
+          <li><strong>Prepending the <code>[CLS]</code> token (<math><msub><mi>E</mi><mn>0</mn></msub></math>) &amp; learned positional encoding:</strong> Concatenate one extra trainable vector <math><mrow><msub><mi>E</mi><mn>0</mn></msub><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math>—the <strong>CLS (classification) token</strong> introduced by <strong>Devlin et al. [2018]</strong> in BERT—to form <math><mrow><mo>(</mo><mi>M</mi><mo>+</mo><mn>1</mn><mo>)</mo><mo>×</mo><mi>D</mi></mrow></math> sequence <math><mrow><msub><mi>E</mi><mn>0</mn></msub><mo>,</mo><msub><mi>E</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>E</mi><mi>M</mi></msub></mrow></math>, and add a trainable <math><mrow><mo>(</mo><mi>M</mi><mo>+</mo><mn>1</mn><mo>)</mo><mo>×</mo><mi>D</mi></mrow></math> <code>pos-enc</code> tensor so self-attention knows where each patch sat in the 2D grid.</li>
+          <li><strong>Encoder stack &amp; <math><msub><mi>Z</mi><mn>0</mn></msub></math> MLP readout:</strong> Process all <math><mrow><mi>M</mi><mo>+</mo><mn>1</mn></mrow></math> tokens through <math><mi>N</mi></math> bidirectional <code>[self-att → ffw]</code> blocks to obtain <math><mrow><msub><mi>Z</mi><mn>0</mn></msub><mo>,</mo><msub><mi>Z</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Z</mi><mi>M</mi></msub></mrow></math>. Finally, take <strong>only <math><mrow><msub><mi>Z</mi><mn>0</mn></msub><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow></math></strong>—which began untied to any single spatial patch and aggregated global evidence across all <math><mi>M</mi></math> patches—and pass it through a two-hidden-layer GELU MLP readout to produce the <math><mi>C</mi></math> class logits <math><mrow><mover><mi>P</mi><mo>^</mo></mover><mo>(</mo><mi>Y</mi><mo>)</mo></mrow></math>.</li>
+        </ol>
+
+        <!-- FIGURE 5.9: VISION TRANSFORMER (ViT) -->
+        <figure class="figure-card" id="fig-5-9">
+          <svg viewBox="0 0 560 555" width="560" height="555" role="img" aria-label="Figure 5.9: Vision Transformer (ViT) model">
+            <defs>
+              <marker id="arrow-up-59" viewBox="0 0 10 10" refX="5" refY="2" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M 1 9 L 5 1 L 9 9" fill="none" stroke="var(--text-primary)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
+            </defs>
+
+            <!-- Output P_hat(Y) -->
+            <text x="230" y="22" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="15">P̂(Y)</text>
+            <line x1="230" y1="48" x2="230" y2="29" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-59)"/>
+
+            <!-- 2-hidden-layer MLP readout on Z_0 -->
+            <rect x="165" y="48" width="130" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="230" y="64" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">fully-conn</text>
+            <line x1="302" y1="52" x2="425" y2="52" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="432" y="56" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">C</text>
+
+            <line x1="230" y1="80" x2="230" y2="72" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="165" y="80" width="130" height="24" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="230" y="96" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12" font-weight="550">gelu</text>
+
+            <line x1="230" y1="112" x2="230" y2="104" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="165" y="112" width="130" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="230" y="128" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">fully-conn</text>
+
+            <line x1="230" y1="144" x2="230" y2="136" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="165" y="144" width="130" height="24" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="230" y="160" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12" font-weight="550">gelu</text>
+
+            <line x1="230" y1="176" x2="230" y2="168" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="165" y="176" width="130" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="230" y="192" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">fully-conn</text>
+
+            <!-- Left brace: MLP readout -->
+            <path d="M 145 48 Q 135 48 135 58 L 135 114 Q 135 124 125 124 Q 135 124 135 134 L 135 190 Q 135 200 145 200" fill="none" stroke="var(--text-secondary)" stroke-width="1.4"/>
+            <text x="114" y="118" text-anchor="end" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="14.5">MLP</text>
+            <text x="114" y="136" text-anchor="end" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="14.5">readout</text>
+
+            <!-- Extract Z_0 only! Notice line rises specifically from Z_0 on the left of Z_0, Z_1, ..., Z_M -->
+            <line x1="230" y1="224" x2="230" y2="200" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="280" y="241" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14.5"><tspan>Z₀, Z₁, …, Z</tspan><tspan dy="3" font-size="10.5">M</tspan></text>
+            <line x1="345" y1="236" x2="425" y2="236" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="432" y="240" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">D  (Z₀ slice)</text>
+
+            <!-- Transformer Encoder xN -->
+            <line x1="280" y1="274" x2="280" y2="249" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-59)"/>
+            <rect x="203" y="274" width="154" height="86" rx="6" fill="none" stroke="var(--border-strong)" stroke-width="1.4" stroke-dasharray="5 4"/>
+            <text x="365" y="355" fill="var(--accent)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">×N</text>
+            <line x1="361" y1="278" x2="425" y2="278" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="432" y="282" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">(M + 1) × D</text>
+
+            <rect x="215" y="282" width="130" height="25" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="280" y="299" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">ffw</text>
+
+            <line x1="280" y1="320" x2="280" y2="307" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="215" y="320" width="130" height="32" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="280" y="340" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">self-att</text>
+
+            <!-- Trainable pos-enc + -->
+            <line x1="280" y1="376" x2="280" y2="352" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <rect x="268" y="376" width="24" height="22" rx="4" fill="var(--bg-canvas)" stroke="var(--border-strong)" stroke-width="1.2"/>
+            <text x="280" y="392" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="14" font-weight="700">+</text>
+
+            <rect x="122" y="375" width="118" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="181" y="391" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-mono)" font-size="12" font-weight="650">pos-enc</text>
+            <line x1="240" y1="387" x2="268" y2="387" stroke="var(--text-primary)" stroke-width="1.6"/>
+
+            <!-- E_0, E_1, ..., E_M -->
+            <line x1="280" y1="422" x2="280" y2="398" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="280" y="439" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14.5"><tspan>E₀, E₁, …, E</tspan><tspan dy="3" font-size="10.5">M</tspan></text>
+            <line x1="348" y1="434" x2="425" y2="434" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="432" y="438" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">(M + 1) × D</text>
+
+            <!-- Image encoder: trainable E_0 (CLS) + trainable xW^E -->
+            <line x1="226" y1="476" x2="226" y2="448" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-59)"/>
+            <rect x="208" y="476" width="36" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="226" y="494" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="13.5" font-weight="700">E₀</text>
+
+            <line x1="304" y1="476" x2="304" y2="448" stroke="var(--text-primary)" stroke-width="1.6" marker-end="url(#arrow-up-59)"/>
+            <rect x="272" y="476" width="64" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>
+            <text x="304" y="495" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="13.5" font-weight="700"><tspan>×W</tspan><tspan dy="-5" font-size="9.5" font-family="var(--font-sans)">E</tspan></text>
+
+            <line x1="304" y1="522" x2="304" y2="502" stroke="var(--text-primary)" stroke-width="1.6"/>
+            <text x="304" y="540" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-serif)" font-size="14.5"><tspan>X₁, …, X</tspan><tspan dy="3" font-size="10.5">M</tspan></text>
+            <line x1="360" y1="535" x2="425" y2="535" stroke="var(--border-strong)" stroke-width="1.1" stroke-dasharray="2 3"/>
+            <text x="432" y="539" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="12">M × 3P²</text>
+
+            <!-- Left brace: Image encoder -->
+            <path d="M 192 472 Q 182 472 182 482 L 182 500 Q 182 508 172 508 Q 182 508 182 516 L 182 534 Q 182 544 192 544" fill="none" stroke="var(--text-secondary)" stroke-width="1.4"/>
+            <text x="162" y="504" text-anchor="end" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="14.5">Image</text>
+            <text x="162" y="522" text-anchor="end" fill="var(--text-primary)" font-family="var(--font-serif)" font-style="italic" font-size="14.5">encoder</text>
+          </svg>
+          <figcaption>
+            <strong>Figure 5.9 (Vision Transformer Model [Dosovitskiy et al., 2020]):</strong> Note that <math><msub><mi>E</mi><mn>0</mn></msub></math> (the <code>[CLS]</code> token), <math><msup><mi>W</mi><mtext>E</mtext></msup></math>, and <code>pos-enc</code> are all <strong>trainable parameter tensors</strong> (shaded), and the MLP readout inspects exclusively <math><msub><mi>Z</mi><mn>0</mn></msub></math>.
+          </figcaption>
+        </figure>
+
+        <div class="callout callout--intuition">
+          <p class="callout__title">Inductive Bias vs. Scale: ConvNets vs. Vision Transformers</p>
+          <p>
+            Comparing ResNet-50 (Figure 5.5) against ViT (Figure 5.9) crystallizes the central lesson of modern deep learning (§1.3, §3.7). A ConvNet hard-wires <strong>2D neighborhood locality</strong> and <strong>translation equivariance</strong> into every layer: pixels next to one another are grouped first, and the exact same filter sweeps the whole canvas. ViT discards almost all 2D geometry outside the initial <math><mrow><mi>P</mi><mo>×</mo><mi>P</mi></mrow></math> patch cut—even the fact that patch <math><mn>15</mn></math> sits directly beneath patch <math><mn>1</mn></math> must be inferred from scratch via <code>pos-enc</code>!
+          </p>
+          <p>
+            Consequently, on modest datasets (like 1.2M ImageNet images without heavy regularization), ResNets generalize better out of the box. Yet when pre-trained on hundreds of millions or billions of images (e.g., CLIP in §6.6), ViT's weak inductive bias stops being a liability and becomes a ceiling-breaker: global self-attention from layer 1 lets distant object parts interact freely without waiting for 30 convolutional layers to bridge the image.
+          </p>
+        </div>
+
+        <!-- ============================================================ -->
+        <!-- INTERACTIVE WIDGET 2: ARCHITECTURE WALKTHROUGH LAB -->
+        <section class="sandbox" id="walkthrough-lab" aria-label="Interactive Architecture Tensor-Shape and Parameter Walkthrough">
+          <div class="sandbox__header">
+            <h3 class="sandbox__title">Interactive Lab: Live Architecture Shape, Parameter &amp; FLOP Inspector</h3>
+            <span class="sandbox__hint">Select ResNet-50, GPT, or ViT — click any stage bar to audit its exact math</span>
+          </div>
+
+          <div class="sandbox__presets" role="group" aria-label="Model family selector">
+            <button type="button" class="preset-btn" data-arch="resnet50" aria-pressed="false">ResNet-50 (ConvNet)</button>
+            <button type="button" class="preset-btn" data-arch="gpt" aria-pressed="false">GPT (Causal Transformer)</button>
+            <button type="button" class="preset-btn" data-arch="vit" aria-pressed="true">ViT-Base (Vision Transformer)</button>
+          </div>
+
+          <div id="arch-stage-strip" class="sandbox__presets" role="group" aria-label="Pipeline stage selector" style="margin-block-end: 0.65rem;"></div>
+
+          <div class="sandbox__canvas-wrap">
+            <canvas id="walkthrough-canvas" class="sandbox__canvas"></canvas>
+          </div>
+
+          <div class="sandbox__metrics">
+            <div class="metric-box">
+              <span class="metric-box__label">Selected Stage Shape</span>
+              <span class="metric-box__value" id="wk-met-shape">197 × 768</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Stage Parameters</span>
+              <span class="metric-box__value" id="wk-met-stage-p">0</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Total Model Params</span>
+              <span class="metric-box__value" id="wk-met-total-p">0</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-box__label">Forward Pass Compute</span>
+              <span class="metric-box__value" id="wk-met-flops">0 GFLOPs</span>
+            </div>
+          </div>
+
+          <div id="wk-formula" class="formula-readout"></div>
+
+          <div class="sandbox__controls">
+            <label class="control-group">
+              <span class="control-group__top">
+                <span id="wk-lbl-1">Image size (<math><mrow><mi>H</mi><mo>=</mo><mi>W</mi></mrow></math>)</span>
+                <span class="control-group__val" id="wk-val-1">224</span>
+              </span>
+              <input type="range" id="wk-ctrl-1" min="0" max="2" step="1" value="1">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span id="wk-lbl-2">Patch size (<math><mi>P</mi></math>)</span>
+                <span class="control-group__val" id="wk-val-2">16×16</span>
+              </span>
+              <input type="range" id="wk-ctrl-2" min="0" max="3" step="1" value="2">
+            </label>
+            <label class="control-group">
+              <span class="control-group__top">
+                <span id="wk-lbl-3">Width / Depth</span>
+                <span class="control-group__val" id="wk-val-3">D=768, N=12</span>
+              </span>
+              <input type="range" id="wk-ctrl-3" min="0" max="2" step="1" value="1">
+            </label>
+          </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <h2 id="checkpoints">Quick Intuition Checkpoints</h2>
+
+        <details class="qa-card">
+          <summary>1. An MLP has layers <code>FC(64→32) → ReLU → FC(32→32) → FC(32→5)</code> (notice the missing ReLU between the second and third FC layers). How many effective hidden layers does it actually have?</summary>
+          <p>
+            Only <strong>one</strong>! Because no non-linear activation separates <code>FC(32→32)</code> and <code>FC(32→5)</code>, their composition <math><mrow><msub><mi>W</mi><mn>3</mn></msub><mo>(</mo><msub><mi>W</mi><mn>2</mn></msub><mi>h</mi><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub><mo>)</mo><mo>+</mo><msub><mi>b</mi><mn>3</mn></msub><mo>=</mo><mo>(</mo><msub><mi>W</mi><mn>3</mn></msub><msub><mi>W</mi><mn>2</mn></msub><mo>)</mo><mi>h</mi><mo>+</mo><mo>(</mo><msub><mi>W</mi><mn>3</mn></msub><msub><mi>b</mi><mn>2</mn></msub><mo>+</mo><msub><mi>b</mi><mn>3</mn></msub><mo>)</mo></mrow></math> collapses into a single affine readout <math><mrow><mn>32</mn><mo>→</mo><mn>5</mn></mrow></math>, leaving just <code>FC(64→32) → ReLU</code> as the sole hidden layer.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>2. Why does Stage 1's <code>dresblock</code> in ResNet-50 use stride <math><mrow><mi>S</mi><mo>=</mo><mn>1</mn></mrow></math> instead of an identity shortcut?</summary>
+          <p>
+            Although spatial resolution stays at <math><mrow><mn>56</mn><mo>×</mo><mn>56</mn></mrow></math> (since the stem's <code>conv-2d(s=2)</code> and <code>maxpool(s=2)</code> already downscaled <math><mrow><mn>224</mn><mo>→</mo><mn>56</mn></mrow></math>), the channel dimension jumps <math><mrow><mn>4</mn><mo>×</mo></mrow></math> from <math><mn>64</mn></math> to <math><mn>256</mn></math>. An identity shortcut cannot add a <math><mn>64</mn></math>-channel tensor to a <math><mn>256</mn></math>-channel tensor, so <code>dresblock(S=1)</code> projects the shortcut via a <math><mrow><mn>1</mn><mo>×</mo><mn>1</mn></mrow></math> convolution (<math><mrow><mn>64</mn><mo>→</mo><mn>256</mn></mrow></math>).
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>3. In an Encoder-Decoder Transformer translating <math><mi>T</mi></math> source tokens into <math><mi>S</mi></math> target tokens, what is the exact shape of the attention matrix <math><mi>A</mi></math> inside each head of a <code>cross-att</code> block?</summary>
+          <p>
+            <math><mrow><mi>S</mi><mo>×</mo><mi>T</mi></mrow></math> (not <math><mrow><mi>S</mi><mo>×</mo><mi>S</mi></mrow></math> and not <math><mrow><mi>T</mi><mo>×</mo><mi>T</mi></mrow></math>!). Queries <math><mrow><mi>Q</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>S</mi><mo>×</mo><msub><mi>D</mi><mtext>QK</mtext></msub></mrow></msup></mrow></math> come from the <math><mi>S</mi></math> decoder positions while keys <math><mrow><mi>K</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>T</mi><mo>×</mo><msub><mi>D</mi><mtext>QK</mtext></msub></mrow></msup></mrow></math> come from the <math><mi>T</mi></math> encoder outputs <math><mrow><msub><mi>Z</mi><mn>1</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>Z</mi><mi>T</mi></msub></mrow></math>, so <math><mrow><mi>Q</mi><msup><mi>K</mi><mo>⊤</mo></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>S</mi><mo>×</mo><mi>T</mi></mrow></msup></mrow></math>, and multiplying <math><mrow><mi>A</mi><mi>V</mi></mrow></math> with <math><mrow><mi>V</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>T</mi><mo>×</mo><msub><mi>D</mi><mtext>V</mtext></msub></mrow></msup></mrow></math> yields output shape <math><mrow><mi>S</mi><mo>×</mo><msub><mi>D</mi><mtext>V</mtext></msub></mrow></math>.
+          </p>
+        </details>
+
+        <details class="qa-card">
+          <summary>4. You halve a Vision Transformer's patch size from <math><mrow><mi>P</mi><mo>=</mo><mn>16</mn></mrow></math> to <math><mrow><mi>P</mi><mo>=</mo><mn>8</mn></mrow></math> on <math><mrow><mn>224</mn><mo>×</mo><mn>224</mn></mrow></math> images while keeping width <math><mi>D</mi></math> and depth <math><mi>N</mi></math> fixed. What happens to parameter count vs. compute?</summary>
+          <p>
+            Total parameter count barely changes—in fact, the patch projection <math><mrow><msup><mi>W</mi><mtext>E</mtext></msup><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>3</mn><msup><mi>P</mi><mn>2</mn></msup><mo>×</mo><mi>D</mi></mrow></msup></mrow></math> <em>shrinks <math><mrow><mn>4</mn><mo>×</mo></mrow></math></em> while <code>pos-enc</code> grows slightly because token count <math><mi>M</mi></math> quadruples from <math><mrow><mn>196</mn></mrow></math> to <math><mrow><mn>784</mn></mrow></math>, and Transformer block weights (<math><mrow><mn>12</mn><mi>N</mi><msup><mi>D</mi><mn>2</mn></msup></mrow></math>) are independent of <math><mi>M</mi></math>. Forward compute, however, jumps dramatically: linear projections scale <math><mrow><mn>4</mn><mo>×</mo></mrow></math> with <math><mi>M</mi></math>, while pairwise <math><mrow><mi>O</mi><mo>(</mo><msup><mi>M</mi><mn>2</mn></msup><mo>)</mo></mrow></math> attention scores jump <strong><math><mrow><mn>16</mn><mo>×</mo></mrow></math></strong>!
+          </p>
+        </details>
+
+        <nav class="chapter-nav" aria-label="Chapter pagination">
+          <a href="04-model-components.html">← Chapter 4 · Model Components</a>
+          <a href="06-prediction.html">Next: Chapter 6 · Prediction →</a>
+        </nav>
+
+        <footer class="site-footer">
+          <p>
+            Adapted and expanded from Chapter 5 (pp. 101–118) of <em>The Little Book of Deep Learning</em> (v1.3) by François Fleuret (<a href="https://fleuret.org/public/lbdl.pdf" target="_blank" rel="noopener">official PDF</a>). Licensed under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.
+          </p>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <script src="../assets/app.js" defer></script>
+  <script src="../assets/ch05-widgets.js" defer></script>
+</body>
+</html>
